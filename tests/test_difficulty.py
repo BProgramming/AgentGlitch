@@ -35,6 +35,9 @@ from Helpers import (
 from NonPlayer import NonPlayer
 from Player import Player
 
+#: a test sprite set that, like the real player sets, includes a death animation (dead.png)
+DEATH_ANIMATED = "Player1"
+
 
 # The table above, as data.  Ordered easiest to hardest.
 CONTRACT: list[tuple[DifficultyScale, int, int]] = [
@@ -179,7 +182,7 @@ class TestDepletedIsDead:
     def test_a_hit_that_lands_exactly_on_zero_kills(self, make_player, make_enemy) -> None:
         """Every setting lands damage on round numbers, so zero is the common case."""
         player = make_player(difficulty = DifficultyScale.MEDIUM)
-        enemy  = make_enemy(col = 4, difficulty = DifficultyScale.MEDIUM)
+        enemy  = make_enemy(col = 4, difficulty = DifficultyScale.MEDIUM, sprite = DEATH_ANIMATED)
         enemy.hp = player.attack_damage
         enemy.get_hit(player)
         assert enemy.hp == 0
@@ -193,12 +196,23 @@ class TestDepletedIsDead:
         no death animation, no body.
         """
         player = make_player(difficulty = DifficultyScale.MEDIUM)
-        enemy  = make_enemy(col = 4, difficulty = DifficultyScale.MEDIUM)
+        enemy  = make_enemy(col = 4, difficulty = DifficultyScale.MEDIUM, sprite = DEATH_ANIMATED)
         enemy.hp = player.attack_damage
         enemy.get_hit(player)
         enemy.loop(0.016)
         assert enemy not in enemy.level.purge_queue["enemies"]
         assert enemy.cooldowns["dead"] > 0
+
+    def test_an_enemy_without_a_death_animation_is_removed_at_once(self, make_player,
+                                                                    make_enemy) -> None:
+        """Only player sprite sets ship a dead.png; other enemies would have no DEAD frames to draw."""
+        player = make_player(difficulty = DifficultyScale.MEDIUM)
+        enemy  = make_enemy(col = 4, difficulty = DifficultyScale.MEDIUM)
+        enemy.hp = player.attack_damage
+        enemy.get_hit(player)
+        enemy.loop(0.016)
+        assert enemy.hp == 0
+        assert enemy in enemy.level.purge_queue["enemies"]
 
     def test_the_body_is_purged_once_the_cooldown_runs_out(self, make_player,
                                                            make_enemy) -> None:

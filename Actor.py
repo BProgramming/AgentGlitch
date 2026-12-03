@@ -660,13 +660,21 @@ class Actor(Entity):
 
         return dtime_offset
 
+    @property
+    def has_death_animation(
+            self: Actor,
+    ) -> bool:
+        """Whether the actor's sprite set includes a death animation (dead.png). Only those actors linger in the DEAD
+        state for DEATH_TIME; the rest are removed as soon as they die."""
+        return bool(self.sprites) and all(f"{str(MovementState.DEAD)}_{str(side)}" in self.sprites for side in (MovementDirection.LEFT, MovementDirection.RIGHT))
+
     def die(
             self: Actor,
     ) -> float:
         """Mark the actor dead, start the death cooldown, and rumble on player death."""
         super().die()
 
-        if self.hp <= 0 and self.cooldowns.get("dead") is not None and self.cooldowns["dead"] <= 0:
+        if self.hp <= 0 and self.has_death_animation and self.cooldowns.get("dead") is not None and self.cooldowns["dead"] <= 0:
             self.cooldowns["dead"] = Actor.DEATH_TIME
 
             if self == self.level.player and self.controller.gamepad:
@@ -679,7 +687,7 @@ class Actor(Entity):
     ) -> None:
         """Select the actor's animation state from its movement, attack, and status flags."""
         old = self.state
-        if self.hp <= 0 and self.cooldowns.get("dead") is not None:
+        if self.hp <= 0 and self.has_death_animation and self.cooldowns.get("dead") is not None:
             if self.state != MovementState.DEAD:
                 self.state           = MovementState.DEAD
                 self.animation_count = 0
