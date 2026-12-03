@@ -154,6 +154,9 @@ def _build_sprites(root: Path) -> None:
     for name in ACTOR_SPRITES:
         folder = root / "Sprites" / name
         for state in MOVEMENT_STATES:
+            # Like the real assets, only player sprite sets have a death animation (dead.png).
+            if state == "DEAD" and not name.casefold().startswith(("player", "retroplayer")):
+                continue
             _save(_sheet(), folder / f"{state}.png")
         if name.casefold().startswith(("player", "retroplayer")):
             _save(_solid(16, 16, (200, 120, 40, 255)), folder / "picker.png")

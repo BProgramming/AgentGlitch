@@ -249,7 +249,7 @@ class TestLoadSpriteSheets:
 
     def test_direction_true_produces_a_left_and_right_key_per_sheet(
             self, sprite_master: dict) -> None:
-        sheets = load_sprite_sheets("Sprites", "TestAgent", sprite_master, direction = True)
+        sheets = load_sprite_sheets("Sprites", "Player1", sprite_master, direction = True)
         for state in MOVEMENT_STATES:
             assert f"{state}_RIGHT" in sheets
             assert f"{state}_LEFT" in sheets

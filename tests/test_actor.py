@@ -25,6 +25,17 @@ def actor(level, controller, player, sprite_master, enemy_audios) -> Actor:
                  sprite_master, enemy_audios, 1.0, level.block_size, sprite = "TestAgent")
 
 
+#: a test sprite set that, like the real player sets, includes a death animation (dead.png)
+DEATH_ANIMATED = "Player1"
+
+
+@pytest.fixture
+def mortal(level, controller, player, sprite_master, enemy_audios) -> Actor:
+    """Like ``actor``, but with a sprite set that has a death animation."""
+    return Actor(level, controller, 3 * level.block_size, 3 * level.block_size,
+                 sprite_master, enemy_audios, 1.0, level.block_size, sprite = DEATH_ANIMATED)
+
+
 # --------------------------------------------------------------------------- #
 # construction
 # --------------------------------------------------------------------------- #
@@ -460,9 +471,14 @@ class TestDie:
         actor.die()
         assert actor.hp == 0
 
-    def test_dying_starts_the_death_cooldown(self, actor: Actor) -> None:
+    def test_dying_starts_the_death_cooldown(self, mortal: Actor) -> None:
+        mortal.die()
+        assert mortal.cooldowns["dead"] == Actor.DEATH_TIME
+
+    def test_an_actor_without_a_death_animation_starts_no_cooldown(self, actor: Actor) -> None:
+        assert not actor.has_death_animation
         actor.die()
-        assert actor.cooldowns["dead"] == Actor.DEATH_TIME
+        assert actor.cooldowns["dead"] == 0.0
 
     def test_every_actor_carries_a_death_cooldown_not_just_the_player(
             self, actor: Actor, player, make_enemy) -> None:
@@ -471,15 +487,15 @@ class TestDie:
         for entity in (actor, player, make_enemy()):
             assert "dead" in entity.cooldowns
 
-    def test_dying_twice_does_not_restart_the_cooldown(self, actor: Actor) -> None:
-        actor.die()
-        actor.update_cooldowns(0.5)
-        actor.die()
-        assert actor.cooldowns["dead"] == pytest.approx(Actor.DEATH_TIME - 0.5)
+    def test_dying_twice_does_not_restart_the_cooldown(self, mortal: Actor) -> None:
+        mortal.die()
+        mortal.update_cooldowns(0.5)
+        mortal.die()
+        assert mortal.cooldowns["dead"] == pytest.approx(Actor.DEATH_TIME - 0.5)
 
     def test_a_dead_actor_lingers_for_its_death_animation(self, make_enemy, player,
                                                           level) -> None:
-        enemy = make_enemy()
+        enemy = make_enemy(sprite = DEATH_ANIMATED)
         enemy.die()
         enemy.update_state()
         assert enemy.state is MovementState.DEAD
@@ -490,6 +506,23 @@ class TestDie:
             level.purge()
             frames += 1
         assert frames / 150 == pytest.approx(Actor.DEATH_TIME, abs = 0.05)
+
+    def test_an_enemy_without_a_death_animation_never_enters_dead_and_is_removed_next_frame(
+            self, make_enemy, player, level, window, controller) -> None:
+        # Regression: every actor carries the "dead" cooldown, so an enemy without dead.png used to switch to DEAD
+        # and crash on draw looking up DEAD_LEFT / DEAD_RIGHT.
+        enemy = make_enemy()
+        assert not enemy.has_death_animation
+        enemy.die()
+        enemy.update_state()
+        assert enemy.state is not MovementState.DEAD
+        enemy.draw(window, 0, 0, controller.master_volume)   # must not raise
+        enemy.loop(1 / 150)
+        level.purge()
+        assert enemy not in level.enemies
+
+    def test_player_sprite_sets_have_a_death_animation(self, player) -> None:
+        assert player.has_death_animation
 
     def test_a_dead_patroller_stops_walking_its_route(self, make_enemy, player,
                                                       level) -> None:
@@ -762,12 +795,12 @@ class TestUpdateState:
         actor.update_state()
         assert actor.state is MovementState.RESIZE
 
-    def test_death_wins_outright(self, actor: Actor) -> None:
-        actor.hp = 0
-        actor.cooldowns["dead"] = 1.0
-        actor.size_target = 1.5
-        actor.update_state()
-        assert actor.state is MovementState.DEAD
+    def test_death_wins_outright(self, mortal: Actor) -> None:
+        mortal.hp = 0
+        mortal.cooldowns["dead"] = 1.0
+        mortal.size_target = 1.5
+        mortal.update_state()
+        assert mortal.state is MovementState.DEAD
 
     def test_state_changed_reports_transitions_only(self, actor: Actor) -> None:
         actor.should_move_horiz = True
