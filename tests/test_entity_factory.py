@@ -259,6 +259,37 @@ class TestBuildLevel:
         # rather than a plain Block, so only the columns under a "B" stack.
         assert isinstance(built["static_blocks"][5][0], Block)
 
+    @staticmethod
+    def _stacking(objects: dict, layout: list, level, controller, window, sprite_master, image_master,
+                  player_audios, enemy_audios, block_audios, message_audios) -> list:
+        result = build_level(level, layout, sprite_master, image_master, objects, player_audios,
+                             enemy_audios, block_audios, message_audios, window, controller, None,
+                             BLOCK_SIZE, pygame.Surface((64, 64), pygame.SRCALPHA))
+        static = result[6]
+        return [[None if b is None else b.is_stacked for b in row] for row in static]
+
+    def test_stacking_follows_the_layout_with_is_blocking_defaulting_to_true(
+            self, level, controller, window, sprite_master, image_master,
+            player_audios, enemy_audios, block_audios, message_audios) -> None:
+        # Real level data never spells out is_blocking; it used to be required (at the wrong level of the
+        # entry, too), so nothing was ever stacked and every block in a wall could be landed on.
+        objects = {
+            "P": {"type": "Player", "data": {}},
+            "w": {"type": "Block", "data": {"coord_x": 0, "coord_y": 0}},
+            "g": {"type": "Block", "data": {"coord_x": 0, "coord_y": 0, "is_blocking": False}},
+        }
+        layout  = [["w", "g", "P"],
+                   ["w", "w", ""],
+                   ["w", "w", "w"]]
+        stacked = self._stacking(objects, layout, level, controller, window, sprite_master, image_master,
+                                 player_audios, enemy_audios, block_audios, message_audios)
+        assert stacked[0][0] is False            # nothing above the top of a wall
+        assert stacked[1][0] is True             # mid-wall
+        assert stacked[2][0] is True
+        assert stacked[1][1] is False            # under a non-blocking block
+        assert stacked[2][1] is True
+        assert stacked[2][2] is False            # open air above
+
     def test_the_loading_progress_text_is_shown_once_per_row_plus_links(
             self, built, display_texts) -> None:
         building = [c for c in display_texts if "Building level" in c.text]

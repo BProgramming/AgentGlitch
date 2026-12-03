@@ -64,6 +64,7 @@ class TestObjectiveBanner:
     def test_the_banner_is_drawn_in_the_top_right(self, hud: HUD,
                                                   window: pygame.Surface) -> None:
         hud.activate_objective("Find the exit")
+        hud.update(1.0)  # let the panel finish sliding in from off screen
         hud.draw("00:00.0")
         assert window.get_at((window.get_width() - 20, hud.time_capsule.get_height() + 12)).a > 0
 
@@ -179,3 +180,52 @@ def test_a_retro_hud_draws_its_border(player, window: pygame.Surface) -> None:
     retro = HUD(player, window, retro = True)
     retro.draw("00:00.0")
     assert window.get_at((2, window.get_height() // 2)).a > 0
+
+
+class TestPanelSlide:
+    @staticmethod
+    def settle(hud: HUD) -> None:
+        for _ in range(120):
+            hud.update(1 / 60)
+
+    def test_the_panels_start_off_screen_and_slide_in(self, hud: HUD) -> None:
+        assert hud.panel_slide == 1.0
+        hud.update(0.05)
+        assert 0.0 < hud.panel_slide < 1.0
+        self.settle(hud)
+        assert hud.panel_slide == 0.0
+
+    def test_toggling_slides_the_panels_back_out(self, hud: HUD) -> None:
+        self.settle(hud)
+        hud.toggle_panels()
+        self.settle(hud)
+        assert hud.panel_slide == 1.0
+
+    def test_both_panels_share_one_pixel_offset_set_by_the_wider_panel(self, hud: HUD) -> None:
+        assert hud.panel_slide_px == hud.time_capsule.get_width()
+        hud.activate_objective("A much longer objective than the timer is wide")
+        assert hud.objective_capsule.get_width() > hud.time_capsule.get_width()
+        assert hud.panel_slide_px == hud.objective_capsule.get_width()
+        hud.update(0.05)
+        assert 0 < hud.panel_slide_px < hud.objective_capsule.get_width()
+
+    def test_a_frozen_frame_does_not_move_the_panels(self, hud: HUD) -> None:
+        hud.update(0.0)
+        assert hud.panel_slide == 1.0
+
+    def test_shown_panels_draw_the_timer_and_objective(self, hud: HUD,
+                                                       window: pygame.Surface) -> None:
+        hud.activate_objective("Find the exit")
+        self.settle(hud)
+        hud.draw("01:23.4")
+        assert window.get_at((window.get_width() - 20, 20)).a > 0
+        assert window.get_at((window.get_width() - 20, hud.time_capsule.get_height() + 12)).a > 0
+
+    def test_hidden_panels_draw_neither_the_timer_nor_the_objective(
+            self, player, window: pygame.Surface) -> None:
+        hud = HUD(player, window, panels_visible=False)
+        hud.activate_objective("Find the exit")
+        self.settle(hud)
+        hud.draw("01:23.4")
+        assert window.get_at((window.get_width() - 20, 20)).a == 0
+        assert window.get_at((window.get_width() - 20, hud.time_capsule.get_height() + 12)).a == 0

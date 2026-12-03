@@ -13,6 +13,7 @@ from Actor import MovementState
 from Block import BreakableBlock
 from Helpers import DifficultyScale, MovementDirection
 from Player import Player
+from SimpleVFX.SimpleVFX import AfterimageEffect
 from Trigger import SaveTrigger
 
 
@@ -325,12 +326,35 @@ class TestTeleport:
             self, player: Player, vfx) -> None:
         player.abilities["can_teleport"] = True
         player.teleport()
-        start = player.rect.x
+        start = player.rect.topleft
         player.cooldowns["teleport_delay"] = 0
         player.loop(0.016)
-        assert player.rect.x > start
-        assert "DASHCLOUD" in vfx.image_names
+        assert player.rect.x > start[0]
         assert player.teleport_distance == 0
+        trails = [(effect, time) for effect, time in vfx.spawned if isinstance(effect, AfterimageEffect)]
+        assert len(trails) == 1
+        trail, time = trails[0]
+        assert trail.start == start and trail.end == player.rect.topleft
+        assert trail.count == Player.TELEPORT_AFTERIMAGES
+        assert (trail.min_alpha, trail.max_alpha) == Player.TELEPORT_AFTERIMAGE_ALPHA
+        assert time == Player.TELEPORT_EFFECT_TRAIL
+
+    def test_the_trail_copies_the_sprite_the_player_lands_showing(self, player: Player, vfx) -> None:
+        player.abilities["can_teleport"] = True
+        player.teleport()
+        player.cooldowns["teleport_delay"] = 0
+        player.loop(0.016)
+        trail = next(effect for effect, _ in vfx.spawned if isinstance(effect, AfterimageEffect))
+        assert player.state != MovementState.TELEPORT       # copied after the state left the wind-up
+        assert trail.image is player.current_frame()
+        assert any(trail.image is frame for frame in player.sprites[f"{player.state}_{player.facing}"])
+        assert not any(trail.image is frame for frame in player.sprites[f"TELEPORT_{player.facing}"])
+
+    def test_no_trail_during_the_wind_up(self, player: Player, vfx) -> None:
+        player.abilities["can_teleport"] = True
+        player.teleport()
+        player.loop(0.016)                                   # teleport_delay still running
+        assert not any(isinstance(effect, AfterimageEffect) for effect, _ in vfx.spawned)
 
 
 # --------------------------------------------------------------------------- #

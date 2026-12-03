@@ -17,11 +17,14 @@ if TYPE_CHECKING:
 
 
 class HUD:
+    PANEL_SLIDE_RATE: float = 10.0  # Higher is snappier; the panels cover ~63% of the remaining distance every 1/RATE seconds.
+
     def __init__(
-            self:   HUD,
-            player: Player,
-            win:    pygame.Surface,
-            retro:  bool = False,
+            self:           HUD,
+            player:         Player,
+            win:            pygame.Surface,
+            retro:          bool = False,
+            panels_visible: bool = True,
     ) -> None:
         """Initialize the HUD's health bars, timer display, ability icons, and border."""
         self.player = player
@@ -64,6 +67,10 @@ class HUD:
         self.time_display:         list[pygame.Surface | None] = [self.time_characters["0"], self.time_characters["0"], self.time_characters["COLON"], self.time_characters["0"], self.time_characters["0"], self.time_characters["DECIMAL"], self.time_characters["0"], self.time_characters["0"], self.time_characters["0"]]  # noqa
         self.time_capsule:         pygame.Surface        = self.__make_capsule__(self.retro, (5 * self.time_num_icon_width) + (2 * self.time_punc_icon_width) + ((self.time_characters["0"].get_height() + 4) / 2) + 20, self.time_characters["0"].get_height() + 4)  # noqa
         self.objective_capsule:    pygame.Surface | None = None
+        # The timer and objective panels start fully off the right edge and slide in (or stay out) according to
+        # panels_visible. panel_slide is the hidden fraction: 0.0 is fully on screen, 1.0 is fully off the right edge.
+        self.panels_visible:       bool                  = panels_visible
+        self.panel_slide:          float                 = 1.0
         self.border:               pygame.Surface        = self.__make_border__(win, retro)
 
         self.icon_bar:         pygame.Surface | None = pygame.Surface((self.hp_outline.get_width(), 64 * self.scale_factor[1]), pygame.SRCALPHA) if self.hp_outline else None
@@ -108,6 +115,41 @@ class HUD:
         capsule.blit(bar, ((capsule.get_height() // 2), 0))
         return capsule
 
+    def toggle_panels(
+            self: HUD,
+    ) -> None:
+        """Slide the timer and objective panels out if they are shown, or back in if they are hidden."""
+        self.panels_visible = not self.panels_visible
+        return None
+
+    def update(
+            self:  HUD,
+            dtime: float,
+    ) -> None:
+        """Advance HUD animations by dtime seconds (currently the timer/objective panel slide)."""
+        target = 0.0 if self.panels_visible else 1.0
+        if self.panel_slide != target:
+            self.panel_slide += (target - self.panel_slide) * min(1.0, dtime * HUD.PANEL_SLIDE_RATE)
+            if abs(target - self.panel_slide) < 0.001:
+                self.panel_slide = target
+        return None
+
+    @property
+    def panel_slide_px(
+            self: HUD,
+    ) -> int:
+        """Return the shared pixel offset for the timer and objective panels.
+
+        Both panels use the same offset so they move at the same speed. The distance is set by the wider panel,
+        so at panel_slide == 1.0 both are fully off the right edge.
+        """
+        widest = self.time_capsule.get_width()
+        if self.objective_capsule:
+            widest = max(widest, self.objective_capsule.get_width())
+        elif self.objective:
+            widest = max(widest, self.objective.get_width() + 9)
+        return int(self.panel_slide * widest)
+
     def activate_objective(
             self: HUD,
             text: str | None,
@@ -122,11 +164,12 @@ class HUD:
     def __draw_objective__(
             self: HUD,
     ) -> None:
-        """Draw the objective capsule and text in the top-right corner."""
+        """Draw the objective capsule and text in the top-right corner, offset by the panel slide."""
         if self.objective:
+            slide = self.panel_slide_px
             if self.objective_capsule:
-                self.win.blit(self.objective_capsule, (self.win.get_width() - (self.objective_capsule.get_width() - 1), self.time_capsule.get_height() + 7))
-            self.win.blit(self.objective, (self.win.get_width() - (self.objective.get_width() + 9), self.time_capsule.get_height() + 9))
+                self.win.blit(self.objective_capsule, (self.win.get_width() - (self.objective_capsule.get_width() - 1) + slide, self.time_capsule.get_height() + 7))
+            self.win.blit(self.objective, (self.win.get_width() - (self.objective.get_width() + 9) + slide, self.time_capsule.get_height() + 9))
         return None
 
     @staticmethod
@@ -259,7 +302,8 @@ class HUD:
     ) -> None:
         """Draw the level timer, updating only the digits that changed since last frame."""
         if len(formatted_level_time) <= 7:
-            self.win.blit(self.time_capsule, (self.win.get_width() - self.time_capsule.get_width(), 8))
+            slide = self.panel_slide_px
+            self.win.blit(self.time_capsule, (self.win.get_width() - self.time_capsule.get_width() + slide, 8))
             for i in range(len(formatted_level_time)):
                 if formatted_level_time[i] != self.old_time[i]:
                     char = formatted_level_time[i]
@@ -274,7 +318,7 @@ class HUD:
                 if i < len(formatted_level_time) - 1:
                     offset_x += self.time_punc_icon_width - self.time_num_icon_width
                 if self.time_display[i]:
-                    self.win.blit(self.time_display[i], (self.win.get_width() - (10 + offset_x), 10)) # noqa
+                    self.win.blit(self.time_display[i], (self.win.get_width() - (10 + offset_x) + slide, 10)) # noqa
             self.old_time = formatted_level_time
         return None
 

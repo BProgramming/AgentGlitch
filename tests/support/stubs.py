@@ -67,6 +67,30 @@ class VisualEffect:
         return f"<VisualEffect {self.image_name!r}>"
 
 
+class AfterimageEffect:
+    """Records the arguments the game passes when it spawns an afterimage trail."""
+
+    image_name = None   # so RecordingVFXManager.image_names can list it alongside named effects
+
+    def __init__(
+            self,
+            image:     Any,
+            start:     Any,
+            end:       Any,
+            count:     int   = 6,
+            min_alpha: float = 50,
+            max_alpha: float = 180,
+            fade:      bool  = True,
+    ) -> None:
+        self.image     = image
+        self.start     = start
+        self.end       = end
+        self.count     = count
+        self.min_alpha = min_alpha
+        self.max_alpha = max_alpha
+        self.fade      = fade
+
+
 class VisualEffectsManager:
     """A no-op manager that records ``spawn`` calls.
 
@@ -292,6 +316,7 @@ def install() -> None:
     simplevfx_inner = _module(
         "SimpleVFX.SimpleVFX",
         VisualEffect         = VisualEffect,
+        AfterimageEffect     = AfterimageEffect,
         ImageDirection       = ImageDirection,
         VisualEffectsManager = VisualEffectsManager,
     )

@@ -75,8 +75,33 @@ class TestLerp:
         assert Projectile.__lerp_point__(0, 100, 0.25) == 25
         assert Projectile.__lerp_point__(100, 0, 0.5) == 50
 
-    def test_point_interpolation_returns_ints(self, make_projectile) -> None:
-        assert make_projectile().lerp((0, 0), (10, 20), 0.5) == (5, 10)
+    def test_point_interpolation_keeps_fractions(self, make_projectile) -> None:
+        assert make_projectile().lerp((0, 0), (5, 7), 0.5) == (2.5, 3.5)
+
+
+class TestSubPixelTravel:
+    @staticmethod
+    def frames_to_arrive(bullet: Projectile, step: float) -> int:
+        for frame in range(1, 10_000):
+            bullet.move(step)
+            if bullet.hp <= 0:
+                return frame
+        raise AssertionError("never arrived")
+
+    def test_left_and_right_shots_travel_at_the_same_speed(self, make_projectile) -> None:
+        # int() truncates toward zero, which used to make leftward shots faster than rightward ones.
+        right = make_projectile(x = 1000, y = 200, target = (1500, 200), max_dist = 500)
+        left  = make_projectile(x = 1000, y = 200, target = (500, 200),  max_dist = 500)
+        assert self.frames_to_arrive(right, 3.4) == self.frames_to_arrive(left, 3.4)
+
+    def test_a_shallow_shot_descends_gradually_rather_than_snapping(self, make_projectile) -> None:
+        # ~3 degrees below horizontal: under 1 px of drop per frame, which used to be truncated to nothing.
+        bullet = make_projectile(x = 300, y = 400, target = (800, 426), max_dist = 10_000)
+        start  = bullet.rect.centery
+        for _ in range(60):
+            bullet.move(5)
+        dropped = bullet.rect.centery - start
+        assert 14 <= dropped <= 17           # 300 px along a 26/500 slope is ~15.6 px
 
 
 class TestClampTarget:

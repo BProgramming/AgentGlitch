@@ -37,6 +37,7 @@ def save_player_profile(
         "difficulty":      controller.difficulty,
         "selected sprite": controller.player_sprite_selected,
         "force retro":     controller.force_retro,
+        "show hud panels": controller.show_hud_panels,
     }
     with open(profile_file, "wb") as f:
         pickle.dump(data, f)
@@ -65,6 +66,8 @@ def load_player_profile(
                 and controller.has_dlc["gumshoe"]
                 and data["force retro"]
             )
+        if data.get("show hud panels") is not None:
+            controller.show_hud_panels = data["show hud panels"]
         if data.get("is fullscreen") is not None and data["is fullscreen"] != pygame.display.is_fullscreen():
             pygame.display.toggle_fullscreen()
         if data.get("level"):

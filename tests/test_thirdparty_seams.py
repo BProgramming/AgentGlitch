@@ -59,9 +59,6 @@ def test_the_real_visual_effect_accepts_every_call_the_game_makes() -> None:
             # Player.block -- shield
             dict(image_name="BLOCKSHIELD", alpha=128, scale=(0, 0),
                  linked_to_source=True),
-            # Player.loop -- dash cloud
-            dict(image_name="DASHCLOUD", direction=None, alpha=64, offset=(0, 0),
-                 scale=(0, 0)),
             # NonPlayer._enter_search -- spot/lose player marker
             dict(image_name="SPOTPLAYER", alpha=255, direction=None, offset=(0, 0),
                  scale=(0, 0), linked_to_source=True),
@@ -78,6 +75,32 @@ def test_the_real_visual_effect_accepts_every_call_the_game_makes() -> None:
             except TypeError as error:
                 print("VisualEffect rejects " + str(call.get("image_name"))
                       + ": " + str(error), file=sys.stderr)
+                sys.exit(1)
+        """)
+
+
+def test_the_real_afterimage_effect_accepts_the_call_the_game_makes() -> None:
+    """Player.loop's dash trail, and the manager hooks that let it fade over its lifetime."""
+    _run_or_skip("""
+        import inspect, sys
+        try:
+            from SimpleVFX.SimpleVFX import AfterimageEffect
+        except ImportError as error:
+            if "AfterimageEffect" in str(error):
+                print("SimpleVFX has no AfterimageEffect (needs 0.0.3+)", file=sys.stderr)
+                sys.exit(1)
+            print("SimpleVFX is not installed")
+            sys.exit(77)
+
+        signature = inspect.signature(AfterimageEffect.__init__)
+        try:
+            signature.bind(None, None, start=(0, 0), end=(0, 0), count=6, min_alpha=50, max_alpha=180)
+        except TypeError as error:
+            print(f"AfterimageEffect rejects the dash trail: {error}", file=sys.stderr)
+            sys.exit(1)
+        for hook in ("on_spawn", "update", "draw"):
+            if not hasattr(AfterimageEffect, hook):
+                print(f"AfterimageEffect has no {hook}()", file=sys.stderr)
                 sys.exit(1)
         """)
 

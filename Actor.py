@@ -10,6 +10,7 @@ from SimpleVFX.SimpleVFX import (
 )
 
 from Block import (
+    Block,
     Hazard,
     MovableBlock,
     MovingBlock,
@@ -70,6 +71,12 @@ class Actor(Entity):
     MIN_FALL_VEL:          int = 100
     MAX_SHOOT_DISTANCE:    int = 500
     HORIZ_PUSH_DECAY_RATE: int = 200
+    # Wall-jump tuning: pushing off a wall throws the actor away from it, and that same wall can't be re-grabbed
+    # for a moment, so climbing a single wall takes steering back in with the right timing rather than mashing.
+    WALL_JUMP_PUSH:        float = 350.0   # px/s of outward shove on push-off
+    WALL_JUMP_PUSH_TIME:   float = 0.25    # seconds for that shove to fade to nothing
+    WALL_REGRAB_DELAY:     float = 0.30    # seconds before the wall just left can be grabbed again
+    WALL_REGRAB_STRICT:    bool  = True    # touching that wall during the delay restarts it (no hugging the wall)
     ATTACK_DAMAGE:         int = 10
 
     GET_HIT_COOLDOWN:           float = 1.00
@@ -137,6 +144,7 @@ class Actor(Entity):
                 "heal":                    0.0,
                 "attack":                  0.0,
                 "doublejump_effect_trail": 0.0,
+                "wall_regrab":             0.0,
                 # Every actor needs this key, not just the player: die() and
                 # update_state both gate the death animation on its presence.
                 "dead":                    0.0,
@@ -147,6 +155,8 @@ class Actor(Entity):
         self.patrol_path:       list[PathPoint] | None = None
         self.x_vel:             float                  = 0.0
         self.y_vel:             float                  = 0.0
+        self.x_remainder:       float                  = 0.0  # Sub-pixel horizontal movement carried between frames.
+        self.y_remainder:       float                  = 0.0  # Sub-pixel vertical movement carried between frames.
         self.x_accel_time:      float                  = 0.0
         self.x_accel_max_time:  float                  = 0.0
         self.target_vel:        float                  = Actor.VELOCITY_TARGET
@@ -157,6 +167,12 @@ class Actor(Entity):
         self.should_move_vert:  bool                   = True
         self.is_crouching:      bool                   = False
         self.is_wall_jumping:   bool                   = False
+        self.wall_side:         MovementDirection | None = None  # Side of the wall being clung to while wall-jumping.
+        self.ground_blocks:     list[Entity]             = []    # Blocks the actor is standing on this frame.
+        self.wall_push_x:       float                    = 0.0   # Outward shove from the last wall push-off (px/s).
+        self.last_wall_side:    MovementDirection | None = None  # Wall most recently pushed off (for the re-grab delay).
+        # Side a block is stopping horizontal movement on this frame (set by get_collisions), or None.
+        self.blocked_side:      MovementDirection | None = None
         self.jump_count:        int                    = 0
 
         self.state:               MovementState = MovementState.IDLE
@@ -321,11 +337,17 @@ class Actor(Entity):
         if self.rect:
             if dx != 0:
                 if self.rect.left + dx < self.level.level_bounds[0][0] - (self.rect.width // 5):
-                    self.rect.left = -self.rect.width // 5
+                    self.rect.left   = -self.rect.width // 5
+                    self.x_remainder = 0.0
                 elif self.rect.right + dx > self.level.level_bounds[1][0] + (self.rect.width // 5):
-                    self.rect.right = self.level.level_bounds[1][0] + (self.rect.width // 5)
+                    self.rect.right  = self.level.level_bounds[1][0] + (self.rect.width // 5)
+                    self.x_remainder = 0.0
                 else:
-                    self.rect.x += int(dx)
+                    # Same sub-pixel carry as the vertical axis below; truncating cost ~10% of run speed at 150 FPS.
+                    total            = self.x_remainder + dx
+                    step             = int(total)
+                    self.x_remainder = total - step
+                    self.rect.x     += step
 
             if dy != 0:
                 if self.rect.top + dy < self.level.level_bounds[0][1]:
@@ -333,16 +355,22 @@ class Actor(Entity):
                 elif self.rect.top + dy > self.level.level_bounds[1][1]:
                     self.die()  # die()'s frame-time offset is discarded here; move() returns None
                 else:
-                    self.rect.y += int(dy)
+                    # Rects are integer-only, so carry the fractional part to the next frame instead of dropping it.
+                    # Truncating every frame cost ~30% of the jump height at 150 FPS and made it frame-rate dependent.
+                    total            = self.y_remainder + dy
+                    step             = int(total)
+                    self.y_remainder = total - step
+                    self.rect.y     += step
 
         return None
 
     def cache(
             self: Actor,
     ) -> None:
-        """Cache the actor's position and state when it is idle, healthy, and grounded."""
+        """Cache the actor's position and state when it is idle, healthy, and on safe ground (its revert point)."""
         if (
                 self.rect and
+                self.is_on_safe_ground and
                 self.cooldowns["get_hit"] <= 0 and
                 self.state in (MovementState.IDLE, MovementState.IDLE_CROUCH, MovementState.RUN, MovementState.CROUCH) and
                 self.hp         == self.max_hp and
@@ -355,6 +383,20 @@ class Actor(Entity):
             self.cached_cooldowns   = self.cooldowns.copy()
 
         return None
+
+    @property
+    def is_on_safe_ground(
+            self: Actor,
+    ) -> bool:
+        """Return whether the actor is centred over plain static terrain, i.e. somewhere safe to revert to.
+
+        Only a plain Block qualifies: moving blocks, doors, crates, breakable blocks and hazards can move, vanish
+        or hurt, so a revert point on one could later be mid-air, inside something, or deadly.
+        """
+        return bool(self.rect) and any(
+            type(block) is Block and block.is_blocking and block.rect.left <= self.rect.centerx < block.rect.right
+            for block in self.ground_blocks
+        )
 
     def revert(
             self: Actor,
@@ -388,10 +430,17 @@ class Actor(Entity):
                 )
 
             if self.is_wall_jumping:
+                # Push off away from the wall. This used to swap the current direction, which assumed the actor
+                # was facing the wall: pressing away first made it push 16px *into* the wall and face it, so it
+                # re-grabbed the wall on the next frame and stayed in the wall-jump state.
+                away                 = (self.wall_side or self.direction).swap()
+                self.last_wall_side  = self.wall_side or away.swap()
                 self.is_wall_jumping = False
-                self.direction       = self.direction.swap()
-                self.facing          = self.facing.swap()
-                self.move(self.direction * self.rect.width // 4, 0)
+                self.wall_side       = None
+                self.direction       = self.facing = away
+                self.move(away * self.rect.width // 4, 0)
+                self.wall_push_x               = float(away) * Actor.WALL_JUMP_PUSH
+                self.cooldowns["wall_regrab"]  = Actor.WALL_REGRAB_DELAY
 
         self.is_crouching = False
 
@@ -412,6 +461,7 @@ class Actor(Entity):
                 self.controller.gamepad.rumble(RUMBLE_EFFECT_LOW, RUMBLE_EFFECT_LOW, RUMBLE_EFFECT_DURATION)
 
         self.y_vel           = 0.0
+        self.y_remainder     = 0.0
         self.jump_count      = 0
         self.is_wall_jumping = False
 
@@ -421,7 +471,8 @@ class Actor(Entity):
             self: Actor,
     ) -> None:
         """Reverse and dampen vertical velocity when the actor hits a ceiling."""
-        self.y_vel *= -0.5
+        self.y_vel       *= -0.5
+        self.y_remainder  = 0.0
         return None
 
     def play_attack_audio(
@@ -502,6 +553,8 @@ class Actor(Entity):
 
         collided = False
         dtime_offset: float = 0.0
+        self.blocked_side  = None
+        self.ground_blocks = []
 
         if self == self.level.player:
             ents = self.level.get_entities_in_range((rect.x, rect.y))
@@ -540,12 +593,22 @@ class Actor(Entity):
                                 ent.push_x = self.x_vel * self.size
 
                             if (isinstance(ent, Actor) and ent.is_hostile) or not isinstance(ent, Actor):
+                                # A pushable block the actor can move is pushed rather than treated as a wall.
+                                is_wall = not isinstance(ent, Actor) and not (self.abilities["can_move_blocks"] and isinstance(ent, MovableBlock))
                                 if self.x_vel <= 0 and rect.centerx > ent_rect.centerx:
-                                    rect.left  = ent_rect.right - (rect.width // 5)
-                                    self.x_vel = 0.0
+                                    rect.left        = ent_rect.right - (rect.width // 5)
+                                    self.x_vel       = 0.0
+                                    self.x_remainder = 0.0
+                                    if is_wall:
+                                        self.blocked_side = MovementDirection.LEFT
+                                        self.wall_push_x  = max(self.wall_push_x, 0.0)
                                 elif self.x_vel >= 0 and rect.centerx <= ent_rect.centerx:
-                                    rect.right = ent_rect.left + (rect.width // 5)
-                                    self.x_vel = 0.0
+                                    rect.right       = ent_rect.left + (rect.width // 5)
+                                    self.x_vel       = 0.0
+                                    self.x_remainder = 0.0
+                                    if is_wall:
+                                        self.blocked_side = MovementDirection.RIGHT
+                                        self.wall_push_x  = min(self.wall_push_x, 0.0)
 
                             collided = True
 
@@ -554,26 +617,35 @@ class Actor(Entity):
                             if self.y_vel >= 0 and not ent.is_stacked and rect.bottom == overlap.bottom:
                                 rect.bottom = ent_rect.top
                                 dtime_offset += self.land()
+                                self.ground_blocks.append(ent)
                             elif self.y_vel < 0 and rect.top == overlap.top:
                                 rect.top = ent_rect.bottom
                                 self.hit_head()
 
-                        if collided and self.should_move_vert and self.abilities["can_wall_jump"] and not self.is_wall_jumping and self.direction == (MovementDirection.RIGHT if overlap.centerx - rect.centerx >= 0 else MovementDirection.LEFT):
+                        wall_side   = MovementDirection.RIGHT if overlap.centerx - rect.centerx >= 0 else MovementDirection.LEFT
+                        just_left   = wall_side == self.last_wall_side and self.cooldowns.get("wall_regrab", 0.0) > 0
+                        if just_left and collided and Actor.WALL_REGRAB_STRICT:
+                            # Hugging the wall you just pushed off keeps you locked out: to climb a single wall you
+                            # have to ride the shove out and time your return for just after the delay ends.
+                            self.cooldowns["wall_regrab"] = Actor.WALL_REGRAB_DELAY
+                        if collided and self.should_move_vert and self.abilities["can_wall_jump"] and not self.is_wall_jumping and self.direction == wall_side and not just_left:
                             self.y_vel           = min(self.y_vel, 0.0)
                             self.jump_count      = 0
                             self.is_wall_jumping = True
+                            self.wall_side       = self.direction
                 elif isinstance(ent, Objective) and self == self.level.player and ent.sprite is None:
                     dtime_offset += ent.get_hit(self)
             elif ent_rect.top <= rect.bottom <= ent_rect.bottom and rect.left + (rect.width // 4) <= ent_rect.right and rect.right - (rect.width // 4) >= ent_rect.left: # noqa
                 if isinstance(ent, MovingBlock) or isinstance(ent, MovableBlock):
                     ent.collide(self)
 
-                if rect.centerx != ent_rect.centerx: # noqa
-                    if math.degrees(math.atan(abs(rect.centery - ent_rect.centery) / abs(rect.centerx - ent_rect.centerx))) >= 45: # noqa
-                        self.should_move_vert = False
+                # Standing on the block if the actor is at least as far above it as beside it (45 degrees or steeper).
+                if abs(rect.centery - ent_rect.centery) >= abs(rect.centerx - ent_rect.centerx): # noqa
+                    self.should_move_vert = False
+                    self.ground_blocks.append(ent)
 
-                        if rect.bottom != ent_rect.top: # noqa
-                            rect.bottom = ent_rect.top # noqa
+                    if rect.bottom != ent_rect.top: # noqa
+                        rect.bottom = ent_rect.top # noqa
 
         if self.y_vel != 0 and not collided and self.is_wall_jumping:
             if self.direction == MovementDirection.RIGHT:
@@ -721,6 +793,17 @@ class Actor(Entity):
 
         return None
 
+    def current_frame(
+            self: Actor,
+    ) -> pygame.Surface | None:
+        """Return the sprite for the actor's current state, facing and size without advancing the animation, setting
+        flags or queueing audio (unlike update_sprite), e.g. for copying into an effect."""
+        frames = self.sprites.get(f"{str(self.state)}_{str(self.facing)}") if self.sprites else None
+        if not frames:
+            return self.sprite
+        sprite = frames[math.floor((self.animation_count / Actor.ANIMATION_DELAY) % len(frames))]
+        return pygame.transform.smoothscale_by(sprite, self.size) if sprite and self.size != 1 else sprite
+
     def update_sprite(
             self: Actor,
     ) -> int:
@@ -769,7 +852,7 @@ class Actor(Entity):
 
         self.animation_count += dtime
 
-        if self.abilities["can_heal"] and self.hp < self.max_hp and self.cooldowns["heal"] <= 0:
+        if self.abilities["can_heal"] and 0 < self.hp < self.max_hp and self.cooldowns["heal"] <= 0:
             self.hp = min(self.max_hp, self.hp + ((self.max_hp * dtime) / (50 * self.difficulty)))
 
         if len(self.active_projectiles) > 0:
@@ -785,8 +868,19 @@ class Actor(Entity):
             elif self.push_x < 0:
                 self.push_x = min(self.push_x + (Actor.HORIZ_PUSH_DECAY_RATE * dtime), 0)
 
+            if self.wall_push_x != 0:
+                fade             = (Actor.WALL_JUMP_PUSH / Actor.WALL_JUMP_PUSH_TIME) * dtime
+                self.wall_push_x = max(self.wall_push_x - fade, 0.0) if self.wall_push_x > 0 else min(self.wall_push_x + fade, 0.0)
+
             self.push_y           = 0
             self.should_move_vert = True
+
+            if self.hp <= 0:
+                # The dead don't move under their own power (a held key or a patrol would otherwise keep them
+                # running) or get shoved; gravity still applies below, so a body killed mid-air drops to the floor.
+                self.should_move_horiz = False
+                self.push_x            = 0.0
+                self.wall_push_x       = 0.0
 
             dtime_offset += self.get_collisions()
 
@@ -819,7 +913,12 @@ class Actor(Entity):
                         time = Actor.RESIZE_EFFECT,
                     )
 
-                if self.should_move_horiz:
+                if self.should_move_horiz and self.blocked_side is not None and self.direction == self.blocked_side:
+                    # Pushing into a wall: stay put, and don't let the acceleration ramp build up while stationary
+                    # (it used to, so clearing the wall launched the actor at full speed from a standstill).
+                    self.x_accel_time = 0.0
+                    self.x_vel        = 0.0
+                elif self.should_move_horiz:
                     if self.x_accel_time < self.x_accel_max_time and abs(self.x_vel) < self.target_vel:
                         self.x_accel_time += dtime
                         self.x_vel = float(self.direction) * self.target_vel * math.sqrt(self.x_accel_time / self.x_accel_max_time)
@@ -832,7 +931,7 @@ class Actor(Entity):
                 if self.should_move_vert:
                     self.y_vel += self.gravity * dtime
 
-                if self.x_vel + self.push_x != 0 or self.y_vel + self.push_y != 0:
+                if self.x_vel + self.push_x + self.wall_push_x != 0 or self.y_vel + self.push_y != 0:
                     if self.level.player.is_slow_time and self != self.level.player:
                         self.x_vel /= 2
                         self.y_vel /= 2
@@ -840,7 +939,7 @@ class Actor(Entity):
                     if self.state in (MovementState.CROUCH, MovementState.CROUCH_ATTACK, MovementState.IDLE_CROUCH, MovementState.IDLE_CROUCH_ATTACK):
                         self.x_vel *= 0.75
 
-                    self.move((self.x_vel + self.push_x) * dtime, (self.y_vel + self.push_y) * dtime)
+                    self.move((self.x_vel + self.push_x + self.wall_push_x) * dtime, (self.y_vel + self.push_y) * dtime)
             else:
                 self.move(self.push_x * dtime, self.push_y * dtime)
 

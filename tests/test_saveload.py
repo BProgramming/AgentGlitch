@@ -53,6 +53,7 @@ class TestSavePlayerProfile:
         assert data["force retro"] is True
         assert data["keyboard layout"] == controller.active_keyboard_layout
         assert data["is fullscreen"] is pygame.display.is_fullscreen()
+        assert data["show hud panels"] is True
 
     def test_without_a_level_it_falls_back_to_the_start_level(self, controller,
                                                               game_data_dir: Path) -> None:
@@ -95,6 +96,15 @@ class TestLoadPlayerProfile:
         assert fresh.difficulty == float(DifficultyScale.EASIEST)
         assert fresh.player_sprite_selected == 2
         assert fresh.active_keyboard_layout == "WASD_MOVE"
+
+    def test_round_trips_hidden_hud_panels(self, controller, level) -> None:
+        controller.show_hud_panels = False
+        SaveLoad.save_player_profile(controller, level)
+
+        fresh = type(controller)(win = controller.win)
+        assert fresh.show_hud_panels is True
+        SaveLoad.load_player_profile(fresh)
+        assert fresh.show_hud_panels is False
 
     def test_force_retro_is_gated_on_owning_the_dlc(self, controller, level) -> None:
         controller.force_retro = True
