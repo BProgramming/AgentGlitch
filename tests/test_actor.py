@@ -1061,11 +1061,10 @@ class TestWallContact:
             assert player.is_wall_jumping
 
 
-def _squish_frame(player, time: float = Actor.SQUISH_TIME) -> tuple[dict, pygame.Surface, tuple[int, int]]:
-    """The player's squish record and its drawn frame (image, position) `time` seconds into the crunch."""
+def _squish_frame(player) -> tuple[dict, pygame.Surface, tuple[int, int]]:
+    """The player's squish record and its drawn frame (image, position) as things stand."""
     squish = player.squish
     assert squish is not None
-    squish["time"] = time
     frame = player.squished_sprite()
     assert frame is not None
     image, position = frame
@@ -1088,14 +1087,15 @@ class TestSquish:
         return _make
 
     @staticmethod
-    def _run(player, mover, seconds: float, hold = None) -> None:
+    def _run(player, mover, seconds: float, hold = None, until_squished: bool = False) -> None:
+        """Run the world until the crush is over (or, with `until_squished`, until it begins)."""
         for _ in range(int(FPS * seconds)):
-            if hold:
+            if hold and player.hp > 0:
                 hold()
             player.loop(1 / FPS)
             mover.patrol(1 / FPS)
             mover.loop(1 / FPS)
-            if player.hp <= 0:
+            if player.squish is not None and (until_squished or player.squish["done"]):
                 break
 
     @staticmethod
@@ -1185,16 +1185,14 @@ class TestSquish:
         for _ in range(FPS // 4):                        # no falling, no death animation
             player.loop(1 / FPS)
         assert player.rect.topleft == where and player.state == state
-        assert player.squish is not None and player.squish["time"] == pytest.approx(0.25, abs = 2 / FPS)
+        assert player.cooldowns["dead"] == pytest.approx(Actor.SQUISH_DEATH_TIME - 0.25, abs = 2 / FPS)
 
     def test_carried_into_a_wall_flattens_onto_the_carrying_block(self, player, make_block, make_mover,
                                                                   level) -> None:
         wall, mover = self._pinned_against_wall(player, make_block, make_mover, level, gap = 5)
         self._run(player, mover, 1.0, hold = player.move_left)
-        squish, start, _ = _squish_frame(player, 0.0)
-        sprite = squish["sprite"]
-        assert start.get_size() == sprite.get_size()     # starts at full size and flattens from there
         squish, image, (x, y) = _squish_frame(player)
+        sprite = squish["sprite"]
         assert image.get_width() == round(sprite.get_width() * Actor.SQUISH_SCALE)
         assert image.get_height() == round(sprite.get_height() * Actor.SQUISH_BULGE_THIN)
         assert squish["anchor"] is mover                 # clinging to the block that carried them into the wall
@@ -1247,6 +1245,73 @@ class TestSquish:
         mover.rect.y -= 10                               # the lift keeps going: the squished sprite goes with it
         _, _, (_, y2) = _squish_frame(player)
         assert y2 == y - 10
+
+    @staticmethod
+    def _lift_into_ceiling(player, make_block, make_mover, level, room: int = 0):
+        """The player rides a lift up into a ceiling; the lift stops `room` px short of it."""
+        ceiling = make_block(col = 4, row = 1)
+        size    = level.block_size
+        mover   = make_mover((4 * size, 5 * size), (4 * size, ceiling.rect.bottom + room))
+        player.rect.bottom, player.rect.centerx = mover.rect.top, mover.rect.centerx
+        return ceiling, mover
+
+    def test_the_body_flattens_at_the_blocks_speed_and_is_flattest_as_it_stops(self, player, make_block,
+                                                                                make_mover, level) -> None:
+        ceiling, mover = self._lift_into_ceiling(player, make_block, make_mover, level)
+        self._run(player, mover, 2.5, until_squished = True)
+        squish = player.squish
+        assert squish is not None and not squish["done"]
+        first   = _squish_frame(player)[1].get_height()
+        assert first > round(squish["sprite"].get_height() * Actor.SQUISH_SCALE)   # not flattened all at once
+        heights = [first]
+        while not squish["done"]:
+            assert player.cooldowns["dead"] == pytest.approx(Actor.SQUISH_DEATH_TIME)   # no respawn yet
+            player.loop(1 / FPS)
+            mover.patrol(1 / FPS)
+            mover.loop(1 / FPS)
+            heights.append(_squish_frame(player)[1].get_height())
+            assert squish["time"] < 1.0
+        assert heights == sorted(heights, reverse = True)            # only ever flatter
+        assert len(set(heights)) > 3                                  # a gradual squeeze, not a jump
+        assert heights[-1] == round(squish["sprite"].get_height() * Actor.SQUISH_SCALE)
+        assert mover.rect.top == ceiling.rect.bottom                  # the lift had arrived by the time they died
+        player.loop(1 / FPS)
+        assert player.cooldowns["dead"] < Actor.SQUISH_DEATH_TIME     # and now the respawn countdown runs
+
+    def test_a_block_that_stops_with_room_left_squeezes_them_only_that_far(self, player, make_block, make_mover,
+                                                                           level) -> None:
+        tall = player.sprite.get_bounding_rect().height if player.sprite else player.rect.height
+        room = int(tall * 0.6)
+        ceiling, mover = self._lift_into_ceiling(player, make_block, make_mover, level, room = room)
+        self._run(player, mover, 2.5)
+        squish, image, (_, y) = _squish_frame(player)
+        assert squish["done"]
+        visible = image.get_bounding_rect()
+        assert visible.height == pytest.approx(room, abs = 2)         # filling the gap the lift left
+        assert y + visible.top == pytest.approx(ceiling.rect.bottom, abs = 2)
+
+    def test_a_lift_sliding_past_a_ceiling_kills_when_the_gap_closes_not_when_it_stops(self, player, make_block,
+                                                                                        make_mover, level) -> None:
+        # Half on a lift that rises past the edge of a ceiling (it doesn't collide with the ceiling and keeps going).
+        ceiling = make_block(col = 4, row = 1)
+        size    = level.block_size
+        mover   = make_mover((5 * size, 5 * size), (5 * size, 0))
+        player.rect.bottom, player.rect.centerx = mover.rect.top, mover.rect.left
+        self._run(player, mover, 2.5)
+        squish, image, _ = _squish_frame(player)
+        assert squish["done"] and squish["opposite"] is ceiling and squish["anchor"] is mover
+        assert mover.rect.top <= ceiling.rect.bottom + 2           # the gap had closed...
+        assert mover.rect.top > 0                                    # ...while the lift was still on its way up
+        assert image.get_height() == round(squish["sprite"].get_height() * Actor.SQUISH_SCALE)   # fully flat by then
+
+    def test_a_crush_that_never_ends_still_kills(self, player, make_block, make_mover, level) -> None:
+        ceiling, mover = self._lift_into_ceiling(player, make_block, make_mover, level)
+        self._run(player, mover, 2.5, until_squished = True)
+        mover.is_enabled, mover.hold = True, False
+        for _ in range(int(FPS * (Actor.SQUISH_MAX_TIME + 0.5))):
+            mover.y_vel = -1.0                            # creeping forever without getting anywhere
+            player.loop(1 / FPS)
+        assert player.squish is not None and player.squish["done"]
 
     def test_respawning_clears_the_squish(self, player, make_block, make_mover, level, monkeypatch) -> None:
         monkeypatch.setattr("Player.display_text", lambda *args, **kwargs: None)

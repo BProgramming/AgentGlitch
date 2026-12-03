@@ -86,13 +86,14 @@ class Actor(Entity):
     # through it. Small overlaps are ignored, and a short nudge out of the overlap is tried first.
     SQUISH_TOLERANCE:      int   = 4       # px the body may be pressed into a solid before it counts as crushed
     SQUISH_NUDGE:          int   = 12      # px the player may be nudged to escape a crush
-    # A squished player freezes where they were crushed (no death animation, no falling), flattens against the
-    # wall or ceiling, and respawns sooner than an ordinary death.
-    SQUISH_DEATH_TIME:     float = 0.50    # seconds from the squish to the respawn
-    SQUISH_TIME:           float = 0.12    # seconds the flattening takes
+    # A squished player freezes where they were crushed (no death animation, no falling) and flattens against the
+    # wall or ceiling as the block closes in, at the block's speed, fully flat by the time the crush ends (the block
+    # stops, or meets what it is crushing them against); then they respawn, sooner than after an ordinary death.
+    SQUISH_DEATH_TIME:     float = 0.50    # seconds from the end of the crush to the respawn
+    SQUISH_MAX_TIME:       float = 2.00    # longest a crush can last, in case the block never stops
     SQUISH_SCALE:          float = 0.30    # the crushed dimension, as a fraction of the sprite
     SQUISH_BULGE_FLAT:     float = 2.00    # width when flattened between a floor and a ceiling, as a multiple
-    SQUISH_BULGE_THIN:     float = 1.25    # height when squeezed thin between walls, as a multiple
+    SQUISH_BULGE_THIN:     float = 1.50    # height when squeezed thin between walls, as a multiple
     ATTACK_DAMAGE:         int = 10
 
     GET_HIT_COOLDOWN:           float = 1.00
@@ -772,16 +773,34 @@ class Actor(Entity):
 
         side, anchor = self.__squish_anchor__(rect, solids, sideways_push, mover)
         fallback     = {"right": crush.left, "left": crush.right, "bottom": rect.bottom}[side]
-        self.squish = {
-            "sprite": self.sprite if self.sprite is not None else self.current_frame(),
-            "axis":   "x" if sideways_push else "y",
+        sprite       = self.sprite if self.sprite is not None else self.current_frame()
+        seen         = sprite.get_bounding_rect() if sprite is not None else rect
+        extent       = (seen.width or rect.width) if sideways_push else (seen.height or rect.height)
+        squish: dict = {
+            "sprite":    sprite,
+            "axis":      "x" if sideways_push else "y",
             # The surface the body is flattened against (and follows if it keeps moving), and which side it's on.
-            "anchor": anchor,
-            "side":   side,
-            "face":   fallback,                          # used if there's no anchor block to follow
-            "rect":   rect.copy(),
-            "time":   0.0,
+            "anchor":    anchor,
+            "side":      side,
+            "face":      fallback,                       # used if there's no anchor block to follow
+            # What's pressing in from the other side: the room left between it and the anchor is how thick the body is.
+            "opposite":  self.__squish_opposite__(rect, solids, side, anchor, mover),
+            "extent":    extent,                         # the visible body's size along the crushed axis
+            "rect":      rect.copy(),
+            "time":      0.0,
+            "done":      False,                          # set once the crush is over and the respawn countdown runs
+            "thickness": Actor.SQUISH_SCALE * extent,
         }
+        self.squish = squish
+        if squish["opposite"] is None:
+            squish["done"] = True                        # nothing to follow: fully flat at once
+        else:
+            # The crush ends when the blocks stop or when they meet, whichever is first: a lift can carry a player
+            # half on it into a ceiling it slides past, and keep going.
+            start = self.__squish_gap__()
+            end   = self.__squish_gap__(at_end = True)
+            squish["start_gap"] = start
+            squish["end_gap"]   = 0.0 if end < 0 else start if end > start else end
         self.hp = 0
         dtime_offset = self.die()
         self.cooldowns["dead"] = Actor.SQUISH_DEATH_TIME
@@ -820,15 +839,124 @@ class Actor(Entity):
                   and ent.rect.top < lower.bottom and ent.rect.bottom > lower.top]
         return side, min(beside, key = lambda ent: abs(ent.rect.right - body.left), default = None)
 
+    @staticmethod
+    def __squish_opposite__(
+            rect:   pygame.Rect,
+            solids: list,
+            side:   str,
+            anchor: Entity | None,
+            mover:  Entity,
+    ) -> Entity | None:
+        """What presses in on a squished player from the side away from their anchor: the solid reaching furthest
+        into the middle of the body from that side (normally the moving block, or the ceiling or wall a lift or
+        block carries them into)."""
+        inset = rect.width // 5
+        body  = rect.inflate(-2 * inset, 0)
+        if side == "bottom":
+            above = [ent for ent in solids if ent is not anchor and ent.rect.centery < rect.centery
+                     and rect.top - 2 <= ent.rect.bottom <= rect.bottom
+                     and ent.rect.left < body.right and ent.rect.right > body.left]
+            found = max(above, key = lambda ent: ent.rect.bottom, default = None)
+        else:
+            middle = rect.inflate(0, -rect.height // 2)
+            beside = [ent for ent in solids if ent is not anchor
+                      and ent.rect.top < middle.bottom and ent.rect.bottom > middle.top
+                      and (rect.left - 2 <= ent.rect.right <= rect.right and ent.rect.centerx < rect.centerx
+                           if side == "right" else
+                           rect.left <= ent.rect.left <= rect.right + 2 and ent.rect.centerx > rect.centerx)]
+            if side == "right":
+                found = max(beside, key = lambda ent: ent.rect.right, default = None)
+            else:
+                found = min(beside, key = lambda ent: ent.rect.left, default = None)
+        if found is None and mover is not anchor:
+            found = mover
+        return found
+
+    def __squish_gap__(
+            self:   Actor,
+            at_end: bool = False,
+    ) -> float:
+        """The room left between the squished player's anchor and what presses in from the other side. With
+        `at_end`, the room there will be once the blocks closing in reach the waypoints they are heading for."""
+        squish = self.squish
+        assert squish is not None
+        side   = squish["side"]
+        axis   = squish["axis"]
+
+        def where(ent: Entity) -> pygame.Rect:
+            if at_end and isinstance(ent, MovingBlock) and ent.patrol_path and self.__squish_toward__(ent) > 0:
+                point = ent.patrol_path[ent.patrol_path_index]
+                return ent.rect.move(point.x - ent.rect.x, 0) if axis == "x" else ent.rect.move(0, point.y - ent.rect.y)
+            return ent.rect
+
+        anchor, opposite = squish["anchor"], squish["opposite"]
+        if anchor is not None and anchor.rect is not None:
+            face = {"right": where(anchor).left, "left": where(anchor).right, "bottom": where(anchor).top}[side]
+        else:
+            face = squish["face"]
+        far = {"right": where(opposite).right, "left": where(opposite).left, "bottom": where(opposite).bottom}[side]
+        return float(far - face if side == "left" else face - far)
+
+    def __squish_toward__(
+            self: Actor,
+            ent:  Entity | None,
+    ) -> float:
+        """How fast (px/s) `ent`, one of the two things crushing the player, is closing in on the other."""
+        if ent is None or (isinstance(ent, MovingBlock) and (not ent.is_enabled or ent.hold)):
+            return 0.0
+        squish   = self.squish
+        assert squish is not None
+        velocity = float(getattr(ent, "x_vel" if squish["axis"] == "x" else "y_vel", 0.0) or 0.0)
+        # The anchor sits on `side` of the player and the opposite block on the other, so they close in opposite ways.
+        sign     = 1.0 if squish["side"] == "left" else -1.0
+        return sign * velocity if ent is squish["anchor"] else -sign * velocity
+
+    def __squish_thickness__(
+            self: Actor,
+    ) -> float:
+        """How thick the squished body is drawn along the crushed axis.
+
+        It follows the room left between the blocks, so it flattens at their speed. If they will close up tighter
+        than SQUISH_SCALE allows, that last stretch is shared out over the whole crush, so the body reaches its
+        flattest exactly as the block arrives.
+        """
+        squish = self.squish
+        assert squish is not None
+        if squish["done"]:
+            return squish["thickness"]
+        extent     = squish["extent"]
+        flattest   = Actor.SQUISH_SCALE * extent
+        gap        = self.__squish_gap__()
+        start, end = squish["start_gap"], squish["end_gap"]
+        final      = end if end > flattest else flattest
+        if start > final and start > end:
+            thickness = final + (gap - end) * (start - final) / (start - end)
+            thickness = final if thickness < final else thickness
+        else:
+            thickness = gap
+        if thickness < flattest:
+            thickness = flattest
+        return extent if thickness > extent else thickness
+
+    def __squish_closing__(
+            self: Actor,
+    ) -> bool:
+        """Whether the crush is still going on: the blocks are still closing in, with room left between them."""
+        squish = self.squish
+        assert squish is not None
+        if squish["time"] >= Actor.SQUISH_MAX_TIME or self.__squish_gap__() <= 0:
+            return False
+        return self.__squish_toward__(squish["anchor"]) + self.__squish_toward__(squish["opposite"]) > 0
+
     def squished_sprite(
             self: Actor,
     ) -> tuple[pygame.Surface, tuple[int, int]] | None:
-        """The squished sprite and its world position, flattening over SQUISH_TIME; None if not squished."""
+        """The squished sprite and its world position, flattening as the block closes in; None if not squished."""
         if self.squish is None or self.squish["sprite"] is None:
             return None
-        progress = min(self.squish["time"] / Actor.SQUISH_TIME, 1.0) if Actor.SQUISH_TIME > 0 else 1.0
-        progress = 1 - (1 - progress) ** 2                                          # ease out: a fast crunch
-        crushed  = 1 - (1 - Actor.SQUISH_SCALE) * progress
+        crushed  = self.__squish_thickness__() / self.squish["extent"]
+        progress = (1 - crushed) / (1 - Actor.SQUISH_SCALE) if Actor.SQUISH_SCALE < 1 else 1.0
+        progress = 0.0 if progress < 0 else 1.0 if progress > 1 else progress
         bulge    = Actor.SQUISH_BULGE_THIN if self.squish["axis"] == "x" else Actor.SQUISH_BULGE_FLAT
         bulged   = 1 + (bulge - 1) * progress
         sprite   = self.squish["sprite"]
@@ -1058,6 +1186,12 @@ class Actor(Entity):
 
         if self.squish is not None:
             self.squish["time"] += dtime                 # frozen where crushed: no falling, no death animation
+            if not self.squish["done"]:
+                if self.__squish_closing__():
+                    self.cooldowns["dead"] = Actor.SQUISH_DEATH_TIME     # the respawn countdown waits for the block
+                else:
+                    self.squish["thickness"] = self.__squish_thickness__()
+                    self.squish["done"]      = True
             return dtime_offset
 
         self.animation_count += dtime

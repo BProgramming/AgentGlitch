@@ -2,7 +2,7 @@
 #
 # The suite deliberately adds nothing the game itself has to ship: the Nuitka
 # packaging constraint applies to the runtime, and none of these are imported by
-# game code.  pygame is here because the game needs it anyway.
+# game code.  It includes the runtime requirements, since the tests import the game.
 #
 #   python3.12 -m pip install -r requirements-dev.txt
 #   python3.12 -m pytest
@@ -11,7 +11,7 @@
 # nests same-style quotes inside an f-string, which is only valid from 3.12 (PEP 701);
 # on 3.11 the module fails to parse.
 
-pygame>=2.5,<3
+-r requirements.txt
 pytest>=8.0
 
 # Optional.  Only needed for coverage reports (`pytest --cov=.`).
