@@ -89,9 +89,9 @@ class Actor(Entity):
     # A squished player freezes where they were crushed (no death animation, no falling) and flattens against the
     # wall or ceiling as the block closes in, at the block's speed, fully flat by the time the crush ends (the block
     # stops, or meets what it is crushing them against); then they respawn, sooner than after an ordinary death.
-    SQUISH_DEATH_TIME:     float = 0.50    # seconds from the end of the crush to the respawn
+    SQUISH_DEATH_TIME:     float = 0.20    # seconds from the end of the crush to the respawn
     SQUISH_MAX_TIME:       float = 2.00    # longest a crush can last, in case the block never stops
-    SQUISH_SCALE:          float = 0.30    # the crushed dimension, as a fraction of the sprite
+    SQUISH_SCALE:          float = 0.00    # the crushed dimension, as a fraction of the sprite
     SQUISH_BULGE_FLAT:     float = 2.00    # width when flattened between a floor and a ceiling, as a multiple
     SQUISH_BULGE_THIN:     float = 1.50    # height when squeezed thin between walls, as a multiple
     ATTACK_DAMAGE:         int = 10
