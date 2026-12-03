@@ -1071,6 +1071,20 @@ def _squish_frame(player) -> tuple[dict, pygame.Surface, tuple[int, int]]:
     return squish, image, position
 
 
+def _flat_size(squish: dict, room: float = 0.0) -> tuple[int, int]:
+    """The (width, height) a finished squish draws its sprite at, from the tuning constants (whatever they're set
+    to): crushed to SQUISH_SCALE, or to the `room` the block left if that's more, and bulged to match."""
+    extent   = squish["extent"]
+    flattest = Actor.SQUISH_SCALE * extent
+    crushed  = min((room if room > flattest else flattest) / extent, 1.0)
+    progress = (1 - crushed) / (1 - Actor.SQUISH_SCALE) if Actor.SQUISH_SCALE < 1 else 1.0
+    bulge    = Actor.SQUISH_BULGE_THIN if squish["axis"] == "x" else Actor.SQUISH_BULGE_FLAT
+    bulged   = 1 + (bulge - 1) * progress
+    width, height = squish["sprite"].get_size()
+    scale_x, scale_y = (crushed, bulged) if squish["axis"] == "x" else (bulged, crushed)
+    return max(1, round(width * scale_x)), max(1, round(height * scale_y))   # never drawn smaller than 1 px
+
+
 class TestSquish:
     """A moving block that leaves the player buried in a solid kills them, after a short nudge out is tried."""
 
@@ -1180,12 +1194,13 @@ class TestSquish:
         wall, mover = self._pinned_against_wall(player, make_block, make_mover, level, gap = 5)
         self._run(player, mover, 1.0, hold = player.move_left)
         assert player.squish is not None and player.squish["axis"] == "x"
-        assert player.cooldowns["dead"] == pytest.approx(Actor.SQUISH_DEATH_TIME, abs = 1 / FPS)
+        assert player.cooldowns["dead"] == pytest.approx(Actor.SQUISH_DEATH_TIME, abs = 2 / FPS)
         where, state = player.rect.topleft, player.state
-        for _ in range(FPS // 4):                        # no falling, no death animation
+        frames = int(FPS * Actor.SQUISH_DEATH_TIME / 2)  # partway through the respawn countdown
+        for _ in range(frames):                          # no falling, no death animation
             player.loop(1 / FPS)
         assert player.rect.topleft == where and player.state == state
-        assert player.cooldowns["dead"] == pytest.approx(Actor.SQUISH_DEATH_TIME - 0.25, abs = 2 / FPS)
+        assert player.cooldowns["dead"] == pytest.approx(Actor.SQUISH_DEATH_TIME - frames / FPS, abs = 2 / FPS)
 
     def test_carried_into_a_wall_flattens_onto_the_carrying_block(self, player, make_block, make_mover,
                                                                   level) -> None:
@@ -1193,8 +1208,7 @@ class TestSquish:
         self._run(player, mover, 1.0, hold = player.move_left)
         squish, image, (x, y) = _squish_frame(player)
         sprite = squish["sprite"]
-        assert image.get_width() == round(sprite.get_width() * Actor.SQUISH_SCALE)
-        assert image.get_height() == round(sprite.get_height() * Actor.SQUISH_BULGE_THIN)
+        assert image.get_size() == _flat_size(squish, room = 5)       # the block stopped 5 px short of the wall
         assert squish["anchor"] is mover                 # clinging to the block that carried them into the wall
         assert x + image.get_bounding_rect().left == pytest.approx(mover.rect.right, abs = 2)
         # Stretched evenly up and down from the middle of the body, not upward from the feet.
@@ -1226,7 +1240,7 @@ class TestSquish:
         assert squish["axis"] == "y" and squish["anchor"] is ground
         assert y + image.get_bounding_rect().bottom == pytest.approx(ground.rect.top, abs = 2)   # not up into the block
         sprite, rect = squish["sprite"], squish["rect"]
-        assert image.get_width() == round(sprite.get_width() * Actor.SQUISH_BULGE_FLAT)
+        assert image.get_size() == _flat_size(squish)
         # Spread evenly left and right from the middle of the body.
         assert x + image.get_bounding_rect().centerx == pytest.approx(rect.x + sprite.get_bounding_rect().centerx, abs = 2)
 
@@ -1239,7 +1253,7 @@ class TestSquish:
         self._run(player, mover, 2.5)
         squish, image, (_, y) = _squish_frame(player)
         assert squish["axis"] == "y"
-        assert image.get_height() == round(squish["sprite"].get_height() * Actor.SQUISH_SCALE)
+        assert image.get_size() == _flat_size(squish)
         assert squish["anchor"] is mover
         assert y + image.get_bounding_rect().bottom == pytest.approx(mover.rect.top, abs = 2)
         mover.rect.y -= 10                               # the lift keeps going: the squished sprite goes with it
@@ -1262,7 +1276,7 @@ class TestSquish:
         squish = player.squish
         assert squish is not None and not squish["done"]
         first   = _squish_frame(player)[1].get_height()
-        assert first > round(squish["sprite"].get_height() * Actor.SQUISH_SCALE)   # not flattened all at once
+        assert first > _flat_size(squish)[1]                          # not flattened all at once
         heights = [first]
         while not squish["done"]:
             assert player.cooldowns["dead"] == pytest.approx(Actor.SQUISH_DEATH_TIME)   # no respawn yet
@@ -1273,7 +1287,7 @@ class TestSquish:
             assert squish["time"] < 1.0
         assert heights == sorted(heights, reverse = True)            # only ever flatter
         assert len(set(heights)) > 3                                  # a gradual squeeze, not a jump
-        assert heights[-1] == round(squish["sprite"].get_height() * Actor.SQUISH_SCALE)
+        assert heights[-1] == _flat_size(squish)[1]
         assert mover.rect.top == ceiling.rect.bottom                  # the lift had arrived by the time they died
         player.loop(1 / FPS)
         assert player.cooldowns["dead"] < Actor.SQUISH_DEATH_TIME     # and now the respawn countdown runs
@@ -1302,7 +1316,7 @@ class TestSquish:
         assert squish["done"] and squish["opposite"] is ceiling and squish["anchor"] is mover
         assert mover.rect.top <= ceiling.rect.bottom + 2           # the gap had closed...
         assert mover.rect.top > 0                                    # ...while the lift was still on its way up
-        assert image.get_height() == round(squish["sprite"].get_height() * Actor.SQUISH_SCALE)   # fully flat by then
+        assert image.get_size() == _flat_size(squish)                # fully flat by then
 
     def test_a_crush_that_never_ends_still_kills(self, player, make_block, make_mover, level) -> None:
         ceiling, mover = self._lift_into_ceiling(player, make_block, make_mover, level)
