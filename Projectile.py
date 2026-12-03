@@ -32,6 +32,9 @@ class Projectile(Entity):
         """Initialize a projectile aimed at a target, scaling speed by sprite size and difficulty."""
         super().__init__(level, controller, x, y, sprite.get_width() if sprite else 0, sprite.get_height() if sprite else 0, name = name)
         self.rect.center = (int(x), int(y))
+        # True (float) centre. Rects are integer-only, so re-deriving the next step from the rounded rect every
+        # frame skewed speed by direction and flattened shallow-angle shots; the rect just follows this instead.
+        self.pos: tuple[float, float] = (float(self.rect.centerx), float(self.rect.centery))
         self.speed       = (0.75 * speed * (stock_size / sprite.get_width())) + (0.25 * speed * difficulty * (stock_size / sprite.get_width())) if sprite else 0
         self.max_dist    = max_dist
         self.difficulty  = difficulty
@@ -59,6 +62,7 @@ class Projectile(Entity):
         """Restore the projectile's state from saved data."""
         self.hp                  = ent["hp"]
         self.rect.x, self.rect.y = ent["cached x y"]
+        self.pos                 = (float(self.rect.centerx), float(self.rect.centery))
         self.speed               = ent["speed"]
         self.max_dist            = ent["max_dist"]
         self.clamp_target()
@@ -70,16 +74,16 @@ class Projectile(Entity):
             a:      float,
             b:      float,
             weight: float,
-    ) -> int:
+    ) -> float:
         """Linearly interpolate between two scalars by the given weight."""
-        return int(a + ((b - a) * weight))
+        return a + ((b - a) * weight)
 
     def lerp( # noqa
             self:   Projectile,
             a:      tuple[float, float],
             b:      tuple[float, float],
             weight: float,
-    ) -> tuple[int, int]:
+    ) -> tuple[float, float]:
         """Linearly interpolate between two points by the given weight."""
         return self.__lerp_point__(a[0], b[0], weight), self.__lerp_point__(a[1], b[1], weight)
 
@@ -88,9 +92,9 @@ class Projectile(Entity):
     ) -> None:
         """Clamp the target to the projectile's maximum travel distance."""
         if self.rect:
-            dist = math.dist(self.rect.center, self.target)
+            dist = math.dist(self.pos, self.target)
             if dist != 0:
-                self.target = self.lerp(self.rect.center, self.target, self.max_dist / dist)
+                self.target = self.lerp(self.pos, self.target, self.max_dist / dist)
         return None
 
     def move(
@@ -110,13 +114,14 @@ class Projectile(Entity):
                         self.collide(ent)
                         return None
 
-            dist = math.dist(self.rect.center, self.target)
+            dist = math.dist(self.pos, self.target)
             if dist != 0:
                 # Clamped: a weight above 1 would overshoot the target rather than
                 # land on it, and the arrival check below would then never fire.
-                self.rect.center = self.lerp(self.rect.center, self.target, min(1.0, speed / dist))
+                self.pos         = self.lerp(self.pos, self.target, min(1.0, speed / dist))
+                self.rect.center = (round(self.pos[0]), round(self.pos[1]))
 
-            if abs(math.dist(self.rect.center, self.target)) <= self.PIXEL_DIST_TOLERANCE:
+            if abs(math.dist(self.pos, self.target)) <= self.PIXEL_DIST_TOLERANCE:
                 self.die()
 
         return None

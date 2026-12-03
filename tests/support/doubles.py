@@ -151,6 +151,7 @@ class StubController:
 
         self.active_keyboard_layout  = "ARROW_MOVE"
         self.active_gamepad_layout: str | None = None
+        self.show_hud_panels         = True
 
         self.music: list | None      = None
         self.music_index             = 0

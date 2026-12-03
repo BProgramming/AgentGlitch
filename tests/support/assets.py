@@ -265,14 +265,11 @@ def _build_cinematics(root: Path) -> None:
 # level data
 # --------------------------------------------------------------------------- #
 #: object-dict entries for the generated level.  Keys are the tokens used in the
-#: .agl grid.  ``build_level`` reads ``type``/``data`` from each entry, and reads
-#: ``is_blocking`` from the *entry* (not ``data``) when deciding whether a tile
-#: stacks -- hence the duplication on "B".
+#: .agl grid.  ``build_level`` reads ``type``/``data`` from each entry.
 OBJECT_DICT: dict[str, dict] = {
     "P": {"type": "Player", "data": {"face_left": False}},
     "B": {
         "type": "Block",
-        "is_blocking": True,
         "data": {"coord_x": 0, "coord_y": 0, "name": "Ground"},
     },
     "X": {

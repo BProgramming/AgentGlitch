@@ -215,9 +215,13 @@ def build_level(
 
                     # Stacking is read from the layout: a block is "stacked" when the tile directly
                     # above it is a blocking Block. Doors are always stacked; everything else is not.
+                    # is_blocking is read the way build_entity reads it (from "data", defaulting to True);
+                    # this used to require an explicit entry-level "is_blocking", which no level data has,
+                    # so nothing was ever stacked and every block in a wall acted as a ledge to land on.
                     is_stacked = False
                     if entity_type in ("BLOCK", "BREAKABLEBLOCK"): # noqa
-                        if i > 0 and len(str(layout[i - 1][j])) > 0 and objects_dict.get(str(layout[i - 1][j])) is not None and objects_dict[str(layout[i - 1][j])]["type"] in ["Block"] and (objects_dict[str(layout[i - 1][j])].get("is_blocking") is not None and objects_dict[str(layout[i - 1][j])]["is_blocking"]):
+                        above = objects_dict.get(str(layout[i - 1][j])) if i > 0 and len(str(layout[i - 1][j])) > 0 else None
+                        if above is not None and above.get("type") == "Block" and (above.get("data") or {}).get("is_blocking", True):
                             is_stacked = True
                     elif entity_type == "DOOR":
                         is_stacked = True

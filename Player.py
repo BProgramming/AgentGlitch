@@ -15,7 +15,7 @@ from Helpers import (
     RUMBLE_EFFECT_LOW,
     RUMBLE_EFFECT_DURATION,
 )
-from SimpleVFX.SimpleVFX import VisualEffect, ImageDirection
+from SimpleVFX.SimpleVFX import VisualEffect, AfterimageEffect
 
 if TYPE_CHECKING:
     from Controller import Controller
@@ -30,7 +30,9 @@ class Player(Actor):
     MULTIPLIER_TELEPORT   = 0.432
     TELEPORT_COOLDOWN     = 3
     TELEPORT_DELAY        = 0.35
-    TELEPORT_EFFECT_TRAIL = 0.05
+    TELEPORT_EFFECT_TRAIL = 0.10                # how long the dash's afterimages take to fade out
+    TELEPORT_AFTERIMAGES  = 6                   # ghost copies left along the dash path
+    TELEPORT_AFTERIMAGE_ALPHA = (50, 180)       # alpha the ghosts rise from (back) and reach (front)
     BLOCK_COOLDOWN        = 3
     BLOCK_EFFECT_TIME     = 2
     BULLET_TIME_COOLDOWN  = 3
@@ -310,25 +312,32 @@ class Player(Actor):
     ) -> float:
         """Advance the player for one frame, handling teleport, bullet time, and triggers."""
         dtime_offset: float = 0.0
+        if self.hp <= 0:
+            self.teleport_distance = 0
         if self.teleport_distance != 0:
             self.animation_count += dtime
+            dash_from = None
             if self.rect and self.cooldowns["teleport_delay"] <= 0:
+                dash_from = self.rect.topleft
                 self.move(self.teleport_distance, 0)
-                self.level.visual_effects_manager.spawn(
-                    VisualEffect(
-                        self,
-                        self.level.visual_effects_manager.image_master, # noqa
-                        image_name = "DASHCLOUD", # noqa
-                        direction  = ImageDirection.RIGHT if self.facing == MovementDirection.RIGHT else ImageDirection.LEFT,
-                        alpha      = 64,
-                        offset     = (self.rect.width // 2, 0),
-                        scale      = (abs(self.teleport_distance), self.rect.height * 0.8),
-                    ),
-                    time=Player.TELEPORT_EFFECT_TRAIL,
-                )
                 self.teleport_distance = 0
             self.update_cooldowns(dtime)
             self.update_state()
+            if dash_from is not None and self.rect:
+                # Ghosts of the sprite the player lands showing, trailing back along the path (drawn behind the player).
+                landing_sprite = self.current_frame()
+                if landing_sprite is not None:
+                    self.level.visual_effects_manager.spawn(
+                        AfterimageEffect(
+                            landing_sprite,
+                            start     = dash_from,
+                            end       = self.rect.topleft,
+                            count     = Player.TELEPORT_AFTERIMAGES,
+                            min_alpha = Player.TELEPORT_AFTERIMAGE_ALPHA[0],
+                            max_alpha = Player.TELEPORT_AFTERIMAGE_ALPHA[1],
+                        ),
+                        time=Player.TELEPORT_EFFECT_TRAIL,
+                    )
         else:
             if self.is_slow_time and self.cooldowns["bullet_time_active"] <= 0:
                 self.is_slow_time = False

@@ -44,10 +44,8 @@ class TestBlock:
         assert block.is_blocking is True
         assert block.rect.size == (level.block_size, level.block_size)
 
-    def test_blocks_barely_fall(self, make_block) -> None:
-        # A block's gravity is 1% of the base so a dislodged one drifts rather than drops.
-        block = make_block()
-        assert block.gravity == pytest.approx(Entity.GRAVITY * 0.01)
+    def test_blocks_fall_with_the_same_gravity_as_everything_else(self, make_block) -> None:
+        assert make_block().gravity == Entity.GRAVITY
 
     def test_an_undamaged_block_is_left_out_of_the_save_file(self, make_block) -> None:
         assert make_block().save() is not None      # hp is 100, not 0
@@ -228,6 +226,48 @@ class TestMovingBlock:
         lift.loop(0.1)
         assert lift.x_vel == 100
 
+    def test_moving_past_the_level_bottom_stops_vertical_motion(self, lift: MovingBlock,
+                                                                level) -> None:
+        lift.x_vel, lift.y_vel = 120.0, 300.0
+        lift.rect.top          = level.level_bounds[1][1]
+        lift.move(0, 10)
+        assert lift.y_vel == 0.0
+        assert lift.x_vel == 120.0                # horizontal motion is left alone
+
+    @pytest.mark.parametrize("fps", [60, 150])
+    def test_a_descending_block_carries_its_rider_smoothly(self, level, controller, image_master,
+                                                           block_audios, player, fps: int) -> None:
+        # Actors update before blocks, so a falling block used to drop out from under its rider, who free-fell,
+        # caught up, landed and fell again: a visible hop every few frames.
+        lift = MovingBlock(level, controller, 3 * level.block_size, 2 * level.block_size,
+                           level.block_size, level.block_size, image_master, block_audios, False,
+                           speed = 200, path = _path(level, (3, 2), (3, 6)))
+        level.blocks.append(lift)
+        level.dynamic_blocks.append(lift)
+        lift.patrol_path_index = 1
+        player.rect.centerx, player.rect.bottom = lift.rect.centerx, lift.rect.top
+        start = lift.rect.top
+        for _ in range(fps // 2):
+            player.loop(1 / fps)
+            lift.patrol(1 / fps)
+            lift.loop(1 / fps)
+            assert player.rect.bottom == lift.rect.top
+        assert lift.rect.top > start + 50                # it really did descend (~100 px)
+
+    def test_a_rider_jumping_off_a_descending_block_is_not_held_down(
+            self, level, controller, image_master, block_audios, player) -> None:
+        lift = MovingBlock(level, controller, 3 * level.block_size, 2 * level.block_size,
+                           level.block_size, level.block_size, image_master, block_audios, False,
+                           speed = 200, path = _path(level, (3, 2), (3, 6)))
+        lift.patrol_path_index = 1
+        player.rect.centerx, player.rect.bottom = lift.rect.centerx, lift.rect.top
+        player.jump()
+        player.loop(1 / 150)
+        lift.patrol(1 / 150)
+        lift.loop(1 / 150)
+        assert player.y_vel < 0
+        assert player.rect.bottom < lift.rect.top
+
     def test_movement_stops_at_the_level_edges(self, lift: MovingBlock, level,
                                                player) -> None:
         lift.move(-10_000, 0)
@@ -239,6 +279,32 @@ class TestMovingBlock:
         lift.y_vel = 500
         lift.move(0, 10_000)
         assert lift.rect.y == int(lift.patrol_path[1].y)
+
+    def test_fractional_horizontal_moves_accumulate(self, lift: MovingBlock) -> None:
+        lift.rect.x = 300
+        for _ in range(150):                      # one second at 500 px/s, 150 FPS
+            lift.move(500 / 150, 0)
+        assert 499 <= lift.rect.x - 300 <= 500
+
+    @pytest.mark.parametrize("direction", [1, -1])
+    def test_vertical_speed_is_the_same_up_and_down(self, lift: MovingBlock,
+                                                    direction: int) -> None:
+        # int() truncates toward zero, which used to make lifts ~20% fast going up and ~10% slow going down.
+        lift.patrol_path_index      = 1
+        lift.patrol_path[1].y       = 300 + (direction * 10_000)   # a waypoint well out of reach
+        lift.rect.y, lift.y_vel     = 300, direction * 100.0
+        for _ in range(150):
+            lift.move(0, direction * 100 / 150)
+        assert 99 <= abs(lift.rect.y - 300) <= 100
+
+    def test_reaching_a_waypoint_clears_the_carried_fraction(self, lift: MovingBlock) -> None:
+        lift.y_remainder       = 0.6
+        lift.patrol_path_index = 1
+        lift.patrol_path[1].y  = lift.rect.y + 5
+        lift.y_vel             = 500
+        lift.move(0, 10)                          # would overshoot: clamped onto the waypoint
+        assert lift.rect.y == lift.patrol_path[1].y
+        assert lift.y_remainder == 0.0
 
 
 # --------------------------------------------------------------------------- #
@@ -395,6 +461,28 @@ class TestMovableBlock:
         crate.loop(0.1)
         assert crate.y_vel > 0
 
+    def test_gravity_is_applied_per_second_not_per_frame(self, crate: MovableBlock,
+                                                         player) -> None:
+        # It used to be added once per frame, so a crate fell faster the higher the frame rate.
+        speeds = []
+        for fps in (60, 150):
+            crate.y_vel = 0.0
+            for _ in range(fps // 2):             # half a second, unsupported
+                crate.y_vel += crate.gravity / fps
+            speeds.append(crate.y_vel)
+        assert speeds[0] == pytest.approx(speeds[1])
+        assert speeds[0] == pytest.approx(crate.gravity / 2)
+
+    def test_it_uses_the_shared_block_gravity(self, crate: MovableBlock, make_block) -> None:
+        assert crate.gravity == make_block().gravity
+
+    def test_fractional_moves_accumulate_on_both_axes(self, crate: MovableBlock,
+                                                      level) -> None:
+        crate.rect.topleft = (300, 100)
+        for _ in range(10):
+            crate.move(0.4, 0.4)
+        assert crate.rect.topleft == (304, 104)
+
     def test_the_push_decays_frame_by_frame(self, crate: MovableBlock, player) -> None:
         crate.push_x = 100
         crate.loop(0.1)
@@ -504,6 +592,59 @@ class TestFallingHazard:
         level.hazards.append(hazard)
         level.falling_hazards[2] = [hazard]
         return hazard
+
+    @pytest.fixture
+    def stack(self, level, controller, image_master, sprite_master, block_audios, floor, player):
+        """Two crushers in one column, a gap between them, over the floor; the player well out of range."""
+        def make(row):
+            return FallingHazard(level, controller, 2 * level.block_size, row * level.block_size,
+                                 level.block_size, level.block_size, image_master, sprite_master,
+                                 block_audios, 1.0, sprite = "TestAnim", drop_x = 0, drop_y = 0,
+                                 fire_once = False)
+        upper, lower = make(0), make(2)
+        level.hazards += [upper, lower]
+        level.falling_hazards[2] = [upper, lower]
+        player.rect.topleft = (7 * level.block_size, 0)
+        return upper, lower
+
+    @pytest.mark.parametrize("fps", [60, 150])
+    def test_a_cascade_only_ever_moves_down(self, stack, fps: int) -> None:
+        # Landings used to sink a frame's fall into what they hit and then snap back up onto it.
+        upper, lower = stack
+        upper.should_fire = True
+        last = {id(upper): upper.rect.y, id(lower): lower.rect.y}
+        for _ in range(fps * 2):
+            for h in (upper, lower):
+                h.loop(1 / fps)
+            for h in (upper, lower):
+                assert h.rect.y >= last[id(h)]
+                last[id(h)] = h.rect.y
+        assert lower.has_fired                    # the upper one knocked it loose
+
+    def test_a_knocked_loose_hazard_carries_the_one_resting_on_it(self, stack) -> None:
+        upper, lower = stack
+        upper.should_fire = True
+        riding = 0
+        for _ in range(150):
+            upper.loop(1 / 150)
+            lower.loop(1 / 150)
+            if lower.has_fired and lower.y_vel > 0:
+                assert upper.rect.bottom == lower.rect.top
+                assert upper.y_vel == lower.y_vel
+                riding += 1
+        assert riding > 10
+
+    def test_landing_effects_play_once_per_contact(self, stack) -> None:
+        upper, lower = stack
+        landings = []
+        for h in (upper, lower):
+            h.play_sound = (lambda hh: lambda name, *a, **k: landings.append(hh) if name == "block_land" else None)(h)
+        upper.should_fire = True
+        for _ in range(150 * 3):
+            upper.loop(1 / 150)
+            lower.loop(1 / 150)
+        assert landings.count(upper) == 1         # lands on the lower one, then rides it
+        assert landings.count(lower) == 1         # lands on the floor
 
     def test_it_waits_above_the_player(self, crusher: FallingHazard, player) -> None:
         player.rect.topleft = (0, 0)

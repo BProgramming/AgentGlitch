@@ -44,13 +44,41 @@ class Block(Entity):
         self.mask       = pygame.mask.from_surface(self.sprite) if self.sprite else None
         self.is_stacked = is_stacked
         self.audios     = audios
+        # Sub-pixel movement carried between frames; rects are integer-only, so dropping the fraction every frame
+        # made moving blocks frame-rate dependent (and faster upward than downward, since int() truncates toward 0).
+        self.x_remainder: float = 0.0
+        self.y_remainder: float = 0.0
+
+    def carry_x(
+            self: Block,
+            dx:   float,
+    ) -> None:
+        """Move the rect horizontally by dx, keeping the sub-pixel fraction for the next frame."""
+        if self.rect:
+            total            = self.x_remainder + dx
+            step             = int(total)
+            self.x_remainder = total - step
+            self.rect.x     += step
+        return None
+
+    def carry_y(
+            self: Block,
+            dy:   float,
+    ) -> None:
+        """Move the rect vertically by dy, keeping the sub-pixel fraction for the next frame."""
+        if self.rect:
+            total            = self.y_remainder + dy
+            step             = int(total)
+            self.y_remainder = total - step
+            self.rect.y     += step
+        return None
 
     @property
     def gravity(
             self: Block,
     ) -> float:
-        """Return the block's (greatly reduced) gravity acceleration."""
-        return super().gravity * 0.01
+        """Return the gravity acceleration (px/s^2) every falling block uses: the same as everything else."""
+        return super().gravity
 
     def save(
             self: Block,
@@ -243,11 +271,15 @@ class MovingBlock(Block):
                 if self.direction:
                     self.x_vel     = min(abs(target_x) / dtime, abs(self.speed)) * float(self.direction)
                     self.should_move_horiz = True
+            else:
+                self.x_remainder = 0.0
 
             target_y = self.patrol_path[self.patrol_path_index].y - self.rect.y
             if target_y != 0:
                 self.y_vel = min(abs(target_y) / dtime, abs(self.speed)) * (1 if target_y >= 0 else -1)
                 self.should_move_vert = True
+            else:
+                self.y_remainder = 0.0
 
             if not self.should_move_horiz and not self.should_move_vert:
                 if self.patrol_path[self.patrol_path_index].wait:
@@ -281,27 +313,31 @@ class MovingBlock(Block):
         if self.rect:
             if dx != 0:
                 if self.rect.left + dx < self.level.level_bounds[0][0]:
-                    self.rect.left = self.rect.width
-                    self.x_vel     = 0.0
+                    self.rect.left   = self.rect.width
+                    self.x_vel       = 0.0
+                    self.x_remainder = 0.0
                 elif self.rect.right + dx > self.level.level_bounds[1][0]:
-                    self.rect.right = self.level.level_bounds[1][0] - self.rect.width
-                    self.x_vel      = 0.0
+                    self.rect.right  = self.level.level_bounds[1][0] - self.rect.width
+                    self.x_vel       = 0.0
+                    self.x_remainder = 0.0
                 else:
-                    self.rect.x += int(dx)
+                    self.carry_x(dx)
 
             if dy != 0:
                 if self.rect.top + dy < self.level.level_bounds[0][1]:
                     self.y_vel *= -0.5
+                    self.y_remainder = 0.0
                 elif self.rect.top + dy > self.level.level_bounds[1][1]:
-                    self.x_vel = 0.0
+                    self.y_vel       = 0.0
+                    self.y_remainder = 0.0
                 elif self.patrol_path:
-                    target = self.rect.y + dy
-                    if self.y_vel > 0 and target > self.patrol_path[self.patrol_path_index].y:
-                        self.rect.y = int(self.patrol_path[self.patrol_path_index].y)
-                    elif self.y_vel < 0 and target < self.patrol_path[self.patrol_path_index].y:
-                        self.rect.y = int(self.patrol_path[self.patrol_path_index].y)
+                    target   = self.rect.y + self.y_remainder + dy
+                    waypoint = self.patrol_path[self.patrol_path_index].y
+                    if (self.y_vel > 0 and target > waypoint) or (self.y_vel < 0 and target < waypoint):
+                        self.rect.y      = int(waypoint)
+                        self.y_remainder = 0.0
                     else:
-                        self.rect.y = int(target)
+                        self.carry_y(dy)
         return None
 
     def loop(
@@ -321,8 +357,45 @@ class MovingBlock(Block):
                     self.x_vel /= 2
                     self.y_vel /= 2
 
+                riders = self.__riders__(dtime) if self.y_vel > 0 else []
                 self.move(self.x_vel * dtime, self.y_vel * dtime)
+                for rider in riders:
+                    self.__carry_rider__(rider)
         return super().loop(dtime)
+
+    def __riders__(
+            self:  MovingBlock,
+            dtime: float,
+    ) -> list:
+        """Return the actors standing on top of this block (feet within one frame's travel of its top)."""
+        if not self.rect:
+            return []
+        tolerance = math.ceil(abs(self.y_vel) * dtime) + 2
+        riders    = []
+        for actor in [self.level.player] + list(getattr(self.level, "enemies", [])):
+            rect = getattr(actor, "rect", None)
+            if (rect and actor.y_vel >= 0
+                    and abs(rect.bottom - self.rect.top) <= tolerance
+                    and rect.left + (rect.width // 4) <= self.rect.right
+                    and rect.right - (rect.width // 4) >= self.rect.left):
+                riders.append(actor)
+        return riders
+
+    def __carry_rider__(
+            self:  MovingBlock,
+            rider: Entity,
+    ) -> None:
+        """Keep a rider's feet on this block's top as it descends, instead of letting them free-fall after it.
+
+        Actors update before blocks each frame, so a descending block always drops out from under its rider; left
+        to gravity, the rider fell, caught up, landed and fell again (a visible hop every few frames).
+        """
+        if self.rect and rider.rect:
+            rider.rect.bottom = self.rect.top
+            rider.y_vel       = 0.0
+            if hasattr(rider, "y_remainder"):
+                rider.y_remainder = 0.0
+        return None
 
 
 class Door(MovingBlock):
@@ -525,17 +598,20 @@ class MovableBlock(Block):
                         overlap = self.rect.clip(ent.rect)
                         if overlap.width < overlap.height:
                             if self.x_vel <= 0 and self.rect.left == overlap.left:
-                                self.rect.left = ent.rect.right
+                                self.rect.left         = ent.rect.right
                                 self.should_move_horiz = False
+                                self.x_remainder       = 0.0
                             elif self.x_vel >= 0 and self.rect.right == overlap.right:
-                                self.rect.right = ent.rect.left
+                                self.rect.right        = ent.rect.left
                                 self.should_move_horiz = False
+                                self.x_remainder       = 0.0
                         if overlap.width > overlap.height:
                             if self.y_vel > 0 and self.rect.bottom == overlap.bottom:
                                 self.should_move_vert = False
                             elif self.y_vel < 0 and self.rect.top == overlap.top:
-                                self.rect.top = ent.rect.bottom
-                                self.y_vel *= -0.5
+                                self.rect.top    = ent.rect.bottom
+                                self.y_vel      *= -0.5
+                                self.y_remainder = 0.0
                 if not self.should_move_horiz and not self.should_move_vert:
                     break
         return None
@@ -549,23 +625,27 @@ class MovableBlock(Block):
         if self.rect:
             if dx != 0:
                 if self.rect.left + dx < self.level.level_bounds[0][0]:
-                    self.rect.left = self.rect.width
-                    self.x_vel     = 0.0
+                    self.rect.left   = self.rect.width
+                    self.x_vel       = 0.0
+                    self.x_remainder = 0.0
                 elif self.rect.right + dx > self.level.level_bounds[1][0]:
-                    self.rect.right = self.level.level_bounds[1][0] - self.rect.width
-                    self.x_vel      = 0.0
+                    self.rect.right  = self.level.level_bounds[1][0] - self.rect.width
+                    self.x_vel       = 0.0
+                    self.x_remainder = 0.0
                 else:
-                    self.rect.x += int(dx)
+                    self.carry_x(dx)
 
             if dy != 0:
                 if self.rect.top + dy < self.level.level_bounds[0][1]:
-                    self.y_vel *= -0.5
+                    self.y_vel      *= -0.5
+                    self.y_remainder = 0.0
                 elif self.rect.top + dy > self.level.level_bounds[1][1]:
-                    self.rect.x = self.start_x
-                    self.rect.y = self.start_y
-                    self.x_vel  = 0.0
+                    self.rect.x      = self.start_x
+                    self.rect.y      = self.start_y
+                    self.x_vel       = 0.0
+                    self.x_remainder = self.y_remainder = 0.0
                 else:
-                    self.rect.y += int(dy)
+                    self.carry_y(dy)
         return None
 
     def loop(
@@ -580,9 +660,10 @@ class MovableBlock(Block):
             self.x_vel = 0.0
 
         if self.should_move_vert:
-            self.y_vel += self.gravity
+            self.y_vel += self.gravity * dtime
         else:
-            self.y_vel = 0.0
+            self.y_vel       = 0.0
+            self.y_remainder = 0.0
 
         if self.x_vel + self.push_x != 0.0 or self.y_vel + self.push_y != 0.0:
             self.move((self.x_vel + self.push_x) * dtime, (self.y_vel + self.push_y) * dtime)
@@ -829,13 +910,55 @@ class FallingHazard(Hazard):
         # pygame.Rect is integer-only, so the sub-pixel part of each step is carried
         # here rather than being truncated away frame by frame.
         self.fall_offset: float = 0.0
+        self.resting_on:  Entity | None = None   # What it last landed on, so landing effects play once per contact.
         self.cooldowns.update({"reset_time": 0.0, "landing_effect": 0.0})
 
     @property
-    def gravity(
+    def is_falling(
             self: FallingHazard,
-    ) -> float:
-        return Entity.GRAVITY
+    ) -> bool:
+        """Return whether the hazard is dropping (or has just been knocked loose and is about to)."""
+        return (self.has_fired or self.should_fire) and self.cooldowns["reset_time"] <= 0
+
+    def __carry_riders__(
+            self: FallingHazard,
+    ) -> None:
+        """Bring any hazards resting on this one along with it, all the way up the stack.
+
+        Hazards update in a fixed order, so one riding on another could otherwise only follow where the lower one
+        was last frame, trailing it by a few pixels.
+        """
+        column = self.level.falling_hazards.get(int(self.rect.x / self.level.block_size)) if self.rect else None
+        for rider in list(column or []):
+            if rider is not self and rider.resting_on is self and rider.rect and rider.is_falling:
+                rider.rect.bottom = self.rect.top
+                rider.y_vel       = self.y_vel
+                rider.fall_offset = 0.0
+                rider.__carry_riders__()
+        return None
+
+    def __first_blocker__(
+            self: FallingHazard,
+            step: int,
+    ) -> Entity | None:
+        """Return the highest thing under the hazard that this frame's fall of `step` px would reach, if any."""
+        if not self.rect:
+            return None
+        ents = self.level.get_entities_in_range((self.rect.x, self.rect.y + step), blocks_only=True)
+        # falling hazards in the same column too, so one can land on (and knock loose) another
+        column = self.level.falling_hazards.get(int(self.rect.x / self.level.block_size))
+        if column is not None:
+            ents = ents + list(column)
+        blocker = None
+        for ent in ents:
+            rect = getattr(ent, "rect", None)
+            if ent is self or not rect or rect.right <= self.rect.left or rect.left >= self.rect.right:
+                continue
+            # anything whose top lies within this frame's fall (or that it is already overlapping)
+            if rect.top < self.rect.bottom + step + 1 and rect.bottom > self.rect.bottom - 1:
+                if blocker is None or rect.top < blocker.rect.top:
+                    blocker = ent
+        return blocker
 
     def update_sprite(
             self: FallingHazard,
@@ -886,21 +1009,26 @@ class FallingHazard(Hazard):
                 self.has_fired   = False
                 self.y_vel       = 0
                 self.fall_offset = 0.0
+                self.resting_on  = None
 
         if self.rect and self.has_fired and self.cooldowns["reset_time"] <= 0:
             self.y_vel += self.gravity * dtime
+            total = self.fall_offset + (self.y_vel * dtime)
+            step  = int(total)
 
-            ents = self.level.get_entities_in_range((self.rect.x, self.rect.y + (self.y_vel * dtime)), blocks_only=True)
-            # this part lets falling hazards hit each other and cause those to fall too
-            x = int(self.rect.x / self.level.block_size)
-            if self.level.falling_hazards.get(x) is not None:
-                ents += self.level.falling_hazards[x]
-
-            for ent in ents:
-                if self.rect and ent != self and pygame.sprite.collide_rect(self, ent) and pygame.sprite.collide_mask(self, ent): # noqa
-                    self.rect.bottom  = ent.rect.top
-                    self.y_vel        = 0
-                    self.fall_offset  = 0.0
+            # Sweep this frame's fall before taking it and stop exactly on whatever is in the way. Collision used to
+            # be checked after the fact, so a hazard sank up to a frame's fall into what it hit and was then snapped
+            # back up onto it -- a visible upward hop on every landing, repeated at each link of a cascade.
+            blocker = self.__first_blocker__(step)
+            if blocker is None:
+                self.resting_on   = None
+                self.fall_offset  = total - step
+                self.rect.y      += step
+            else:
+                self.rect.bottom = blocker.rect.top
+                self.fall_offset = 0.0
+                if blocker is not self.resting_on:
+                    self.resting_on = blocker
                     self.play_sound("block_land")
                     self.level.visual_effects_manager.spawn( # noqa
                         VisualEffect(
@@ -913,17 +1041,15 @@ class FallingHazard(Hazard):
                         ),
                         time = FallingHazard.LANDING_EFFECT,
                     )
-                    if isinstance(ent, FallingHazard):
-                        ent.should_fire = True
-                    else:
+                    if isinstance(blocker, FallingHazard) and not blocker.has_fired:
+                        blocker.should_fire = True     # knock it loose: the cascade
+                if isinstance(blocker, FallingHazard) and blocker.is_falling:
+                    self.y_vel = blocker.y_vel       # ride down on it rather than stopping dead and re-hitting it
+                else:
+                    self.y_vel = 0
+                    if not (isinstance(blocker, FallingHazard) and blocker.should_fire and not blocker.has_fired):
                         self.cooldowns["reset_time"] += FallingHazard.RESET_DELAY
-                    break
-
-            self.fall_offset += self.y_vel * dtime
-            step               = int(self.fall_offset)
-            if step:
-                self.fall_offset -= step
-                self.rect.y      += step
+            self.__carry_riders__()
 
             if self.rect.y > self.level.level_bounds[1][1]:
                 self.cooldowns["reset_time"] += FallingHazard.RESET_DELAY

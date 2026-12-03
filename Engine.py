@@ -204,7 +204,7 @@ def main(
             if loading_screen:
                 win.blit(loading_screen, ((win.get_width() - loading_screen.get_width()) / 2, (win.get_height() - loading_screen.get_height()) / 2))
             display_text("Initializing controls...", controller, min_pause_time=0, should_sleep=False, retro=level.retro, background=True)
-            controller.hud = hud = HUD(level.player, win, retro=level.retro)
+            controller.hud = hud = HUD(level.player, win, retro=level.retro, panels_visible=controller.show_hud_panels)
 
             if should_load:
                 load_part2(load_data, controller.level, controller)
@@ -255,6 +255,7 @@ def main(
                 dtime_offset = 0.0
                 level.time += dtime
 
+                hud.update(dtime)
                 if hud.save_icon_timer > 0:
                     hud.save_icon_timer -= dtime
                 if glitch_timer > 0:
@@ -345,7 +346,7 @@ def main(
                         cur_objectives_available = level.objectives_available
                         cur_achievements         = level.achievements
                         controller.level = level = level.hot_swap_level
-                        controller.hud   = hud   = HUD(level.player, win, retro=level.retro)
+                        controller.hud   = hud   = HUD(level.player, win, retro=level.retro, panels_visible=controller.show_hud_panels)
                         controller.active_objective = None
                         camera.prepare(level, hud)
                         level.time        += cur_time

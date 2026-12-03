@@ -107,10 +107,53 @@ class TestMove:
         actor.move(20, 0)
         assert actor.rect.x == start + 20
 
-    def test_fractional_deltas_are_truncated(self, actor: Actor) -> None:
+    def test_fractional_horizontal_deltas_accumulate_across_frames(self, actor: Actor) -> None:
         start = actor.rect.x
         actor.move(0.9, 0)
-        assert actor.rect.x == start
+        assert actor.rect.x == start          # not a whole pixel yet...
+        actor.move(0.9, 0)
+        assert actor.rect.x == start + 1      # ...but the fraction was kept, not dropped
+
+    def test_running_covers_the_same_distance_at_any_frame_rate(self, actor: Actor) -> None:
+        for fps in (30, 60, 150):
+            actor.rect.x, actor.x_remainder = 100, 0.0
+            for _ in range(fps):              # one second at full speed
+                actor.move(Actor.VELOCITY_TARGET / fps, 0)
+            assert Actor.VELOCITY_TARGET - 1 <= actor.rect.x - 100 <= Actor.VELOCITY_TARGET, fps
+
+    def test_clamping_at_a_level_edge_clears_the_carried_fraction(self, actor: Actor) -> None:
+        actor.move(0.7, 0)
+        actor.rect.left = 0
+        actor.move(-1000, 0)
+        assert actor.x_remainder == 0.0
+
+    def test_fractional_vertical_deltas_accumulate_across_frames(self, actor: Actor) -> None:
+        # Dropping the fraction each frame used to cost ~30% of the jump height at 150 FPS.
+        start = actor.rect.y
+        for _ in range(10):
+            actor.move(0, -0.4)
+        assert actor.rect.y == start - 4
+
+    def test_a_full_jump_rises_the_same_at_any_frame_rate(self, actor: Actor) -> None:
+        rises = []
+        for fps in (30, 60, 150):
+            actor.rect.y, actor.y_remainder = 600, 0.0
+            y_vel, top = -Actor.VELOCITY_JUMP, 600
+            while y_vel < 0:
+                y_vel += actor.gravity / fps
+                actor.move(0, y_vel / fps)
+                top = min(top, actor.rect.y)
+            rises.append(600 - top)
+        ideal = Actor.VELOCITY_JUMP ** 2 / (2 * actor.gravity)
+        assert all(ideal - 10 <= rise <= ideal for rise in rises), rises
+
+    def test_landing_and_hitting_the_head_clear_the_carried_fraction(self, actor: Actor) -> None:
+        actor.move(0, 0.7)
+        actor.land()
+        assert actor.y_remainder == 0.0
+        actor.move(0, -0.7)
+        actor.hit_head()
+        assert actor.y_remainder == 0.0
 
     def test_stops_at_the_left_edge_with_a_small_overhang(self, actor: Actor) -> None:
         actor.rect.left = 0
@@ -140,12 +183,19 @@ class TestMove:
 
 
 class TestCache:
+    @pytest.fixture(autouse = True)
+    def _terrain(self, make_block) -> None:
+        # A wide slab of plain terrain for "settled" actors to stand on.
+        self.terrain = make_block(place = False)
+        self.terrain.rect = pygame.Rect(0, 0, 10_000, 96)
+
     def _make_cacheable(self, actor: Actor) -> None:
         actor.state      = MovementState.IDLE
         actor.hp         = actor.max_hp
         actor.jump_count = 0
         actor.y_vel      = 0
         actor.cooldowns["get_hit"] = 0
+        actor.ground_blocks = [self.terrain]
 
     def test_caches_position_size_and_cooldowns_when_settled(self, actor: Actor) -> None:
         self._make_cacheable(actor)
@@ -188,6 +238,50 @@ class TestCache:
     def test_the_base_revert_is_inert(self, actor: Actor) -> None:
         assert actor.revert() == 0
 
+    def test_does_not_cache_without_ground(self, actor: Actor) -> None:
+        self._make_cacheable(actor)
+        actor.ground_blocks = []                  # e.g. snagged on the side of a wall
+        before = (actor.cached_x, actor.cached_y)
+        actor.rect.topleft = (400, 500)
+        actor.cache()
+        assert (actor.cached_x, actor.cached_y) == before
+
+    @pytest.mark.parametrize("kind", ["moving", "movable", "breakable", "hazard", "falling", "door"])
+    def test_does_not_cache_on_ground_that_can_move_vanish_or_hurt(
+            self, actor: Actor, kind: str, level, controller, image_master, sprite_master,
+            block_audios, make_hazard, make_door) -> None:
+        from Block import BreakableBlock, FallingHazard, MovableBlock, MovingBlock
+        bs = level.block_size
+        if kind == "moving":
+            ground = MovingBlock(level, controller, 0, 0, bs, bs, image_master, block_audios, False)
+        elif kind == "movable":
+            ground = MovableBlock(level, controller, 0, 0, bs, bs, image_master, block_audios, False)
+        elif kind == "breakable":
+            ground = BreakableBlock(level, controller, 0, 0, bs, bs, image_master, block_audios, False)
+        elif kind == "hazard":
+            ground = make_hazard()
+        elif kind == "falling":
+            ground = FallingHazard(level, controller, 0, 0, bs, bs, image_master, sprite_master,
+                                   block_audios, 1.0, sprite = "TestAnim", drop_x = 0,
+                                   drop_y = 6 * bs, fire_once = False)
+        else:
+            ground = make_door()
+        ground.rect = pygame.Rect(0, 0, 10_000, bs)
+        self._make_cacheable(actor)
+        actor.ground_blocks = [ground]
+        before = (actor.cached_x, actor.cached_y)
+        actor.rect.topleft = (400, 500)
+        actor.cache()
+        assert (actor.cached_x, actor.cached_y) == before
+
+    def test_does_not_cache_while_only_hanging_off_the_edge(self, actor: Actor) -> None:
+        self._make_cacheable(actor)
+        self.terrain.rect = pygame.Rect(0, 0, 96, 96)
+        actor.rect.left   = 96 - (actor.rect.width // 4)   # a quarter of the body on the block, centre off it
+        before = (actor.cached_x, actor.cached_y)
+        actor.cache()
+        assert (actor.cached_x, actor.cached_y) == before
+
 
 # --------------------------------------------------------------------------- #
 # jumping and landing
@@ -223,6 +317,40 @@ class TestJump:
         actor.hp = 0
         actor.jump()
         assert actor.jump_count == 0
+
+    @pytest.mark.parametrize("pressing", [MovementDirection.RIGHT, MovementDirection.LEFT])
+    def test_a_wall_jump_always_pushes_away_from_the_wall(self, actor: Actor,
+                                                          pressing: MovementDirection) -> None:
+        # Pressing away before jumping used to push the actor *into* the wall and face it, so it re-grabbed
+        # the wall on the next frame and stayed in the wall-jump state.
+        actor.abilities["can_wall_jump"] = True
+        actor.is_wall_jumping = True
+        actor.wall_side       = MovementDirection.RIGHT      # clinging to a wall on its right
+        actor.direction       = actor.facing = pressing
+        x = actor.rect.x
+        actor.jump()
+        assert actor.direction == actor.facing == MovementDirection.LEFT
+        assert actor.rect.x < x
+        assert actor.is_wall_jumping is False
+
+    def test_pushing_off_a_wall_shoves_the_actor_away_and_locks_that_wall(self, actor: Actor) -> None:
+        actor.abilities["can_wall_jump"] = True
+        actor.is_wall_jumping = True
+        actor.wall_side       = MovementDirection.RIGHT
+        actor.jump()
+        assert actor.wall_push_x == -Actor.WALL_JUMP_PUSH          # thrown left, away from the wall
+        assert actor.last_wall_side == MovementDirection.RIGHT
+        assert actor.cooldowns["wall_regrab"] == Actor.WALL_REGRAB_DELAY
+
+    def test_the_wall_jump_shove_fades_out_over_its_time(self, player, floor) -> None:
+        player.rect.bottom = floor[3].rect.top
+        player.wall_push_x = -Actor.WALL_JUMP_PUSH
+        for _ in range(int(150 * Actor.WALL_JUMP_PUSH_TIME / 2)):
+            player.loop(1 / 150)
+        assert -Actor.WALL_JUMP_PUSH < player.wall_push_x < 0
+        for _ in range(int(150 * Actor.WALL_JUMP_PUSH_TIME)):
+            player.loop(1 / 150)
+        assert player.wall_push_x == 0.0
 
     def test_a_wall_jump_pushes_off_and_flips_the_facing(self, actor: Actor) -> None:
         actor.is_wall_jumping = True
@@ -715,6 +843,131 @@ class TestUpdateSprite:
         actor.update_geo()
         assert actor.rect.size == actor.sprite.get_size()
         assert actor.mask.get_size() == actor.sprite.get_size()
+
+
+# --------------------------------------------------------------------------- #
+# death, walls and standing (driven through the real loop against real blocks)
+# --------------------------------------------------------------------------- #
+FPS = 150
+
+
+def _stand_on(player, block) -> None:
+    player.rect.bottom = block.rect.top
+    player.y_vel       = 0.0
+
+
+def _frames(player, n: int, hold = None) -> list[tuple[int, int]]:
+    positions = []
+    for _ in range(n):
+        if hold == "right":
+            player.move_right()
+        elif hold == "left":
+            player.move_left()
+        player.loop(1 / FPS)
+        positions.append(player.rect.topleft)
+    return positions
+
+
+class TestDeath:
+    def test_a_dead_player_holding_a_direction_does_not_move(self, player, floor) -> None:
+        _stand_on(player, floor[1])
+        _frames(player, 30, hold = "right")              # running when killed
+        player.hp = 0
+        player.die()
+        x = player.rect.x
+        _frames(player, FPS, hold = "right")             # key still held
+        assert player.rect.x == x
+        assert player.state == MovementState.DEAD
+
+    def test_a_dead_player_is_not_shoved(self, player, floor) -> None:
+        _stand_on(player, floor[1])
+        player.hp, player.push_x = 0, 300.0
+        x = player.rect.x
+        _frames(player, 30)
+        assert player.rect.x == x
+
+    def test_a_dead_actor_does_not_heal(self, actor: Actor) -> None:
+        # Fall-damage deaths set no heal delay, so a healer used to revive with a sliver of hp the next frame.
+        actor.abilities["can_heal"] = True
+        actor.cooldowns["heal"]     = 0
+        actor.hp                    = 0
+        actor.loop(1.0)
+        assert actor.hp == 0
+
+    def test_a_queued_teleport_does_not_fire_after_death(self, player, floor) -> None:
+        _stand_on(player, floor[1])
+        player.teleport_distance = 150
+        player.hp = 0
+        x = player.rect.x
+        _frames(player, 5)
+        assert player.teleport_distance == 0
+        assert player.rect.x == x
+
+
+class TestWallClimbing:
+    @pytest.fixture
+    def tall_wall(self, make_block, floor, level):
+        bottom = len(level.static_blocks) - 2
+        blocks = [make_block(col = 5, row = r, is_stacked = r != 0) for r in range(0, bottom + 1)]
+        return blocks
+
+    @staticmethod
+    def _climb(player, release_frames: int, seconds: float = 3.0) -> int:
+        """Climb by wall-jumping; after each push-off let go for release_frames, then hold toward the wall."""
+        player.abilities["can_wall_jump"] = True
+        start, best, since_push, started = player.rect.bottom, player.rect.bottom, 999, False
+        for i in range(int(FPS * seconds)):
+            if since_push < release_frames:
+                player.stop()
+            else:
+                player.move_right()
+            if not started and i > 30 and player.jump_count == 0:
+                player.jump(); started = True
+            if player.is_wall_jumping:
+                player.jump(); since_push = 0
+            since_push += 1
+            player.loop(1 / FPS)
+            best = min(best, player.rect.bottom)
+        return start - best
+
+    def test_hugging_the_wall_does_not_climb_it(self, player, floor, tall_wall, level) -> None:
+        player.rect.bottom, player.rect.x = floor[3].rect.top, 3 * level.block_size
+        assert self._climb(player, release_frames = 0) < 3 * level.block_size
+
+    def test_letting_the_shove_carry_you_out_then_returning_climbs_it(self, player, floor, tall_wall,
+                                                                     level) -> None:
+        player.rect.bottom, player.rect.x = floor[3].rect.top, 3 * level.block_size
+        assert self._climb(player, release_frames = 20) > 4 * level.block_size
+
+
+class TestWalls:
+    @pytest.fixture
+    def wall(self, make_block, floor, level):
+        row = len(level.static_blocks) - 2               # sitting on the floor
+        return make_block(col = 4, row = row)
+
+    def test_pushing_into_a_wall_does_not_move_or_build_speed(self, player, floor, wall) -> None:
+        _stand_on(player, floor[2])
+        _frames(player, FPS, hold = "right")             # walk up to the wall and keep pushing
+        positions = _frames(player, FPS // 2, hold = "right")
+        assert len(set(positions)) == 1                  # no creeping into the wall and being snapped back
+        assert player.x_accel_time == 0.0
+        assert player.x_vel == 0.0
+
+    def test_walking_away_from_a_wall_is_not_blocked(self, player, floor, wall) -> None:
+        _stand_on(player, floor[2])
+        _frames(player, FPS, hold = "right")
+        x = player.rect.x
+        _frames(player, 20, hold = "left")
+        assert player.rect.x < x
+
+    def test_an_actor_centred_on_a_block_stands_perfectly_still(self, player, floor) -> None:
+        # The grounded check used to skip an exactly-centred actor, leaving gravity to sink it 1px and re-land.
+        _stand_on(player, floor[2])
+        player.rect.centerx = floor[2].rect.centerx
+        positions = _frames(player, 60)
+        assert len(set(positions)) == 1
+        assert player.y_vel == 0.0
 
 
 # --------------------------------------------------------------------------- #

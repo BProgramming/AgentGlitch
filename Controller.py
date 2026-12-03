@@ -36,6 +36,7 @@ class Controller:
             "keys_quicksave":         [pygame.K_F5],
             "keys_cycle_layout":      [pygame.K_F9],
             "keys_fullscreen_toggle": [pygame.K_F11],
+            "keys_toggle_panels":     [pygame.K_TAB],
             "keys_left":              [pygame.K_LEFT],
             "keys_right":             [pygame.K_RIGHT],
             "keys_crouch_uncrouch":   [pygame.K_DOWN],
@@ -52,6 +53,7 @@ class Controller:
             "keys_quicksave":         [pygame.K_F5],
             "keys_cycle_layout":      [pygame.K_F9],
             "keys_fullscreen_toggle": [pygame.K_F11],
+            "keys_toggle_panels":     [pygame.K_TAB],
             "keys_left":              [pygame.K_a],
             "keys_right":             [pygame.K_d],
             "keys_crouch_uncrouch":   [pygame.K_s],
@@ -68,6 +70,7 @@ class Controller:
             "keys_quicksave":         [pygame.K_F5],
             "keys_cycle_layout":      [pygame.K_F9],
             "keys_fullscreen_toggle": [pygame.K_F11],
+            "keys_toggle_panels":     [pygame.K_TAB],
             "keys_left":              [pygame.K_KP4],
             "keys_right":             [pygame.K_KP6],
             "keys_crouch_uncrouch":   [pygame.K_KP5],
@@ -84,6 +87,7 @@ class Controller:
             "keys_quicksave":         [pygame.K_F5],
             "keys_cycle_layout":      [pygame.K_F9],
             "keys_fullscreen_toggle": [pygame.K_F11],
+            "keys_toggle_panels":     [pygame.K_TAB],
             "keys_left":              [pygame.K_KP4],
             "keys_right":             [pygame.K_KP6],
             "keys_crouch_uncrouch":   [pygame.K_KP5],
@@ -110,6 +114,7 @@ class Controller:
             "button_jump":            pygame.CONTROLLER_BUTTON_A,
             "button_teleport_dash":   pygame.CONTROLLER_BUTTON_X,
             "button_pause_unpause":   pygame.CONTROLLER_BUTTON_START,
+            "button_toggle_panels":   pygame.CONTROLLER_BUTTON_RIGHTSTICK,
             "axis_attack":            pygame.CONTROLLER_AXIS_TRIGGERRIGHT,
             "axis_block":             pygame.CONTROLLER_AXIS_TRIGGERLEFT,
             "button_bullet_time":     pygame.CONTROLLER_BUTTON_Y,
@@ -128,6 +133,7 @@ class Controller:
             "button_jump":            pygame.CONTROLLER_BUTTON_A,
             "button_teleport_dash":   pygame.CONTROLLER_BUTTON_X,
             "button_pause_unpause":   pygame.CONTROLLER_BUTTON_START,
+            "button_toggle_panels":   pygame.CONTROLLER_BUTTON_RIGHTSTICK,
             "axis_attack":            pygame.CONTROLLER_AXIS_TRIGGERRIGHT,
             "axis_block":             pygame.CONTROLLER_AXIS_TRIGGERLEFT,
             "button_bullet_time":     pygame.CONTROLLER_BUTTON_Y,
@@ -146,6 +152,7 @@ class Controller:
             "button_jump":            pygame.CONTROLLER_BUTTON_A,
             "button_teleport_dash":   pygame.CONTROLLER_BUTTON_X,
             "button_pause_unpause":   pygame.CONTROLLER_BUTTON_START,
+            "button_toggle_panels":   pygame.CONTROLLER_BUTTON_RIGHTSTICK,
             "axis_attack":            pygame.CONTROLLER_AXIS_TRIGGERRIGHT,
             "axis_block":             pygame.CONTROLLER_AXIS_TRIGGERLEFT,
             "button_bullet_time":     pygame.CONTROLLER_BUTTON_Y,
@@ -164,6 +171,7 @@ class Controller:
             "button_jump":            pygame.CONTROLLER_BUTTON_A,
             "button_teleport_dash":   pygame.CONTROLLER_BUTTON_X,
             "button_pause_unpause":   pygame.CONTROLLER_BUTTON_START,
+            "button_toggle_panels":   pygame.CONTROLLER_BUTTON_RIGHTSTICK,
             "axis_attack":            pygame.CONTROLLER_AXIS_TRIGGERRIGHT,
             "axis_block":             pygame.CONTROLLER_AXIS_TRIGGERLEFT,
             "button_bullet_time":     pygame.CONTROLLER_BUTTON_Y,
@@ -182,6 +190,7 @@ class Controller:
             "button_jump":            None,
             "button_teleport_dash":   None,
             "button_pause_unpause":   None,
+            "button_toggle_panels":   None,
             "axis_attack":            None,
             "axis_block":             None,
             "button_bullet_time":     None,
@@ -251,6 +260,7 @@ class Controller:
         self.should_hot_swap_level            = False
         self.should_scroll_to_point           = None
         self.active_objective: str | None     = None
+        self.show_hud_panels:  bool           = True
 
     def activate_objective(
             self: Controller,
@@ -995,6 +1005,10 @@ class Controller:
             return self.cycle_keyboard_layout()
         elif key in Controller.KEYBOARD_LAYOUTS[self.active_keyboard_layout]["keys_fullscreen_toggle"]:
             pygame.display.toggle_fullscreen()
+        elif key in Controller.KEYBOARD_LAYOUTS[self.active_keyboard_layout]["keys_toggle_panels"] or (self.gamepad is not None and key == Controller.GAMEPAD_LAYOUTS[self.active_gamepad_layout]["button_toggle_panels"]):
+            self.show_hud_panels = not self.show_hud_panels
+            if self.hud:
+                self.hud.toggle_panels()
         elif not self.should_scroll_to_point and self.level and self.level.player:
             if key in Controller.KEYBOARD_LAYOUTS[self.active_keyboard_layout]["keys_crouch_uncrouch"] or (self.gamepad is not None and key == Controller.GAMEPAD_LAYOUTS[self.active_gamepad_layout]["button_crouch_uncrouch"]):
                 self.level.player.toggle_crouch()
