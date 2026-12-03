@@ -8,7 +8,7 @@ from Block import (
     FallingHazard,
 )
 from Cinematic import CinematicsManager
-from NonPlayer import NonPlayer
+from NonPlayer import NonPlayer, NPCAlertState
 from Objective import Objective
 from Trigger import Trigger
 from ParticleEffect import (
@@ -22,6 +22,7 @@ from Helpers import (
     ASSETS_FOLDER,
 )
 from EntityFactory import build_level
+from LevelSnapshot import LevelSnapshot
 
 if TYPE_CHECKING:
     from Controller import Controller
@@ -32,6 +33,7 @@ if TYPE_CHECKING:
 
 class Level:
     BLOCK_SIZE = 96
+    REVERT_SNAPSHOT_INTERVAL: float = 0.5    # seconds between revert points, at least, while the player moves
 
     def __init__(
             self:           Level,
@@ -105,6 +107,8 @@ class Level:
         self.objectives_available         = len(self.objectives)
         self.enemies_available            = len(self.enemies)
         self.boss_hp_pct                  = None
+        self.revert_snapshot: LevelSnapshot | None = None    # where dying reverts the level to (see revert())
+        self.time_since_snapshot: float            = 0.0
         self.hot_swap_level               = (None if meta_dict[name].get("hot_swap_level") is None or meta_dict.get(meta_dict[name]["hot_swap_level"]) is None else Level(meta_dict[name]["hot_swap_level"], levels, meta_dict, objects_dict, sprite_master, image_master, player_audios, enemy_audios, block_audios, message_audios, vfx_manager, win, controller, loading_screen))
 
     @property
@@ -186,6 +190,47 @@ class Level:
         if not self.player.been_seen_this_level:
             text.append("Shadow: You were never even seen!")
         return text
+
+    def take_snapshot(
+            self: Level,
+    ) -> None:
+        """Make the level as it is now, with the player at their last safe spot, the point dying reverts to."""
+        self.revert_snapshot     = LevelSnapshot(self)
+        self.time_since_snapshot = 0.0
+        return None
+
+    def update_revert_point(
+            self:         Level,
+            dtime:        float,
+            focus:        tuple[float, float] | None = None,
+            active_range: float | None               = None,
+    ) -> bool:
+        """Take a new revert point if the player's safe spot moved, and return whether one was taken.
+
+        Called once a frame, after the entities have moved. A revert point is taken at most every
+        REVERT_SNAPSHOT_INTERVAL seconds, only on a frame the player stood somewhere safe (so the level and their spot
+        match), and not while an enemy is hunting them, so they never respawn with one on top of them. Enemies only
+        count within active_range of focus, where the engine still runs them: one out there is frozen as it was.
+        """
+        self.time_since_snapshot += dtime
+        if self.time_since_snapshot < Level.REVERT_SNAPSHOT_INTERVAL or not self.player.cached_this_frame or self.player.hp <= 0:
+            return False
+        if self.revert_snapshot is not None and self.revert_snapshot.player_point == (self.player.cached_x, self.player.cached_y):
+            return False
+        for enemy in self.enemies:
+            if (enemy.is_hostile and enemy.hp > 0 and enemy.rect and enemy.alert_state in (NPCAlertState.SEARCH, NPCAlertState.PURSUE)
+                    and (focus is None or active_range is None or ((enemy.rect.centerx - focus[0]) ** 2 + (enemy.rect.centery - focus[1]) ** 2) < active_range ** 2)):
+                return False
+        self.take_snapshot()
+        return True
+
+    def revert(
+            self: Level,
+    ) -> float:
+        """Revert the level to the last revert point and respawn the player there; return the frame-time offset."""
+        if self.revert_snapshot is not None:
+            self.revert_snapshot.restore(self)
+        return self.player.revert()
 
     @property
     def entities(

@@ -107,6 +107,14 @@ class Actor(Entity):
     DEATH_TIME:                 float = 1.50
     BARK_TIME:                  float = 2.00
 
+    # What a level revert point records about an actor, beyond hp, cooldowns and position (see snapshot()).
+    SNAPSHOT_ATTRIBUTES: tuple[str, ...] = (
+        "x_vel", "y_vel", "x_remainder", "y_remainder", "x_accel_time", "push_x", "push_y", "wall_push_x",
+        "direction", "facing", "state", "jump_count", "size", "size_target", "is_hostile", "is_crouching",
+        "is_wall_jumping", "wall_side", "last_wall_side", "should_move_horiz", "should_move_vert",
+        "teleport_distance", "cached_x", "cached_y", "cached_size", "cached_size_target",
+    )
+
     def __init__(
             self:          Actor,
             level:         Level,
@@ -206,6 +214,7 @@ class Actor(Entity):
         self.size_target:        float = 1.0
         self.cached_size:        float = 1.0
         self.cached_size_target: float = 1.0
+        self.cached_this_frame:  bool  = False  # whether cache() moved the revert point this frame
 
         self.sprite_name: str                             = sprite if sprite else "UnarmedAgent"
         self.sprites:     dict[str, list[pygame.Surface]] = load_sprite_sheets("Sprites", (sprite if sprite else "UnarmedAgent"), sprite_master, direction = True, retro = self.level.retro)
@@ -384,10 +393,42 @@ class Actor(Entity):
 
         return None
 
+    def snapshot(
+            self: Actor,
+    ) -> dict[str, Any]:
+        """Return the actor's revert-point state: where it is and how it is moving right now, not its last safe spot."""
+        data = super().snapshot()
+        data.update({attribute: getattr(self, attribute) for attribute in Actor.SNAPSHOT_ATTRIBUTES})
+        data["x y"]              = (self.rect.x, self.rect.y) if self.rect else None
+        data["cached_cooldowns"] = self.cached_cooldowns
+        data["abilities"]        = self.abilities
+        return data
+
+    def restore_snapshot(
+            self: Actor,
+            data: dict[str, Any],
+    ) -> None:
+        """Put the actor back as snapshot() recorded it, with no shots in the air and nothing half-finished."""
+        super().restore_snapshot(data)
+        for attribute in Actor.SNAPSHOT_ATTRIBUTES:
+            setattr(self, attribute, data[attribute])
+        if self.rect and data["x y"] is not None:
+            self.rect.x, self.rect.y = data["x y"]
+        self.cached_cooldowns   = data["cached_cooldowns"]
+        self.abilities          = data["abilities"]
+        self.active_projectiles = []
+        self.squish             = None
+        self.is_attacking       = False
+        self.ground_blocks      = []
+        self.blocked_side       = None
+        self.animation_count    = 0
+        return None
+
     def cache(
             self: Actor,
     ) -> None:
         """Cache the actor's position and state when it is idle, healthy, and on safe ground (its revert point)."""
+        self.cached_this_frame = False
         if (
                 self.rect and
                 self.is_on_safe_ground and
@@ -401,6 +442,7 @@ class Actor(Entity):
             self.cached_size        = self.size
             self.cached_size_target = self.size_target
             self.cached_cooldowns   = self.cooldowns.copy()
+            self.cached_this_frame  = True
 
         return None
 
@@ -1183,6 +1225,8 @@ class Actor(Entity):
     ) -> float:
         """Advance the actor: healing, projectiles, resizing, motion, caching, and state."""
         dtime_offset: float = super().loop(dtime)
+        self.cached_this_frame = False    # cache() sets it again; a squished actor returns before reaching it
+
 
         if self.squish is not None:
             self.squish["time"] += dtime                 # frozen where crushed: no falling, no death animation

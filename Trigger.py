@@ -22,6 +22,11 @@ if TYPE_CHECKING:
 
 
 class Trigger(Entity):
+    # Whether a level revert un-fires the trigger. Only triggers with lasting effects do (a door unlocked, an entity
+    # spawned, an objective switched on), since what they changed is reverted with the level and they can then fire
+    # again. One-off triggers (cinematics, text, sounds, achievements, saves) stay fired, so nothing replays.
+    REVERTS_WITH_LEVEL: bool = False
+
     def __init__(
             self:       Trigger,
             level:      Level,
@@ -60,6 +65,21 @@ class Trigger(Entity):
     ) -> None:
         """Restore the trigger's fired state from saved data."""
         self.has_fired = info["has_fired"]
+        return None
+
+    def snapshot(
+            self: Trigger,
+    ) -> dict[str, Any]:
+        """Return the trigger's revert-point state: whether it had fired."""
+        return {"has_fired": self.has_fired}
+
+    def restore_snapshot(
+            self: Trigger,
+            data: dict[str, Any],
+    ) -> None:
+        """Un-fire the trigger if it reverts with the level; a one-off trigger keeps its current state."""
+        if self.REVERTS_WITH_LEVEL:
+            self.has_fired = data["has_fired"]
         return None
 
     def restore(
@@ -307,6 +327,8 @@ class DiscordStatusTrigger(Trigger):
 
 
 class ObjectiveTrigger(Trigger):
+    REVERTS_WITH_LEVEL = True
+
     def __init__(
             self:       ObjectiveTrigger,
             level:      Level,
@@ -356,6 +378,8 @@ class ObjectiveTrigger(Trigger):
 
 
 class PropertyTrigger(Trigger):
+    REVERTS_WITH_LEVEL = True
+
     def __init__(
             self:       PropertyTrigger,
             level:      Level,
@@ -405,20 +429,20 @@ class RevertTrigger(Trigger):
             fire_once:  bool = True,
             name:       str  = "RevertTrigger",
     ) -> None:
-        """Initialize a trigger that reverts the player to their last cached state."""
+        """Initialize a trigger that reverts the level, and the player, to the last revert point."""
         super().__init__(level, controller, x, y, width, height, value, fire_once = fire_once, name = name)
 
     def collide(
             self: RevertTrigger,
             ent:  Entity | None,
     ) -> float:
-        """Revert the player, returning the frame-time offset."""
+        """Revert the level and the player, returning the frame-time offset."""
         if self.fire_once and self.has_fired:
             return 0.0
         else:
             start          = time.perf_counter()
             self.has_fired = True
-            self.level.player.revert()
+            self.level.revert()
             return time.perf_counter() - start
 
 
@@ -450,6 +474,7 @@ class SaveTrigger(Trigger):
             self.has_fired = True
             self.controller.save()
             self.controller.save_player_profile()
+            self.level.take_snapshot()    # dying after a save never reverts the level to before it
             return time.perf_counter() - start
 
 
@@ -496,6 +521,8 @@ class SoundTrigger(Trigger):
 
 
 class SpawnTrigger(Trigger):
+    REVERTS_WITH_LEVEL = True
+
     def __init__(
             self:       SpawnTrigger,
             level:      Level,

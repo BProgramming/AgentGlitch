@@ -124,6 +124,36 @@ class Player(Actor):
         super().load(ent)
         return None
 
+    def snapshot(
+            self: Player,
+    ) -> dict:
+        """Return the player's revert-point state: their safe spot (not where they are), kills and abilities.
+
+        The player is put back by revert(), from these cached values, after the rest of the level is restored.
+        """
+        return {
+            "cached x y":         (self.cached_x, self.cached_y),
+            "cached_size":        self.cached_size,
+            "cached_size_target": self.cached_size_target,
+            "cached_cooldowns":   self.cached_cooldowns,
+            "kills_this_level":   self.kills_this_level,
+            "abilities":          self.abilities,
+        }
+
+    def restore_snapshot(
+            self: Player,
+            data: dict,
+    ) -> None:
+        """Set the safe spot revert() returns the player to, and undo kills and abilities gained since."""
+        self.cached_x, self.cached_y = data["cached x y"]
+        self.cached_size             = data["cached_size"]
+        self.cached_size_target      = data["cached_size_target"]
+        self.cached_cooldowns        = data["cached_cooldowns"]
+        self.kills_this_level        = data["kills_this_level"]
+        self.abilities               = data["abilities"]
+        self.active_projectiles      = []
+        return None
+
     def set_difficulty(
             self:  Player,
             scale: float,

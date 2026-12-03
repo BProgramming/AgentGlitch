@@ -244,6 +244,7 @@ def main(
                 controller.activate_objective(None, True)
             else:
                 controller.activate_objective(controller.active_objective, True)
+            level.take_snapshot()    # the first revert point: where the level starts, or where the save left it
             dtime_offset: float = 0.0
             glitch_timer = 0
             glitches     = None
@@ -301,7 +302,7 @@ def main(
                         controller.goto_restart = True
                         break
                     else:
-                        dtime_offset += level.player.revert()
+                        dtime_offset += level.revert()
 
                 vfx_manager.manage(dtime)
 
@@ -313,6 +314,7 @@ def main(
                         if isinstance(ent, NonPlayer) and ent.queued_message is not None:
                             dtime_offset += ent.play_queued_message()
                 level.purge()
+                level.update_revert_point(dtime, (camera.focus_x, camera.focus_y), win.get_width() * 1.5)
 
                 for effect in level.particle_effects:
                     effect.loop(dtime)
@@ -360,6 +362,7 @@ def main(
                         level.objectives_available += cur_objectives_available
                         level.achievements.update(cur_achievements)
                         controller.activate_objective(None, True, popup=False)
+                        level.take_snapshot()    # never revert across the swap: the old level's revert point is gone
 
             if controller.music is not None:
                 pygame.mixer.music.fadeout(1000)

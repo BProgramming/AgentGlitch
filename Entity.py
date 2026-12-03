@@ -81,6 +81,26 @@ class Entity(pygame.sprite.Sprite):
         self.load_attribute(data, "hp")
         return None
 
+    def snapshot(
+            self: Entity,
+    ) -> dict[str, Any]:
+        """Return the entity's state for a level revert point.
+
+        Unlike save(), which is written to disk at save points, this captures the entity exactly as it is now, and
+        is taken often while the player moves, so it holds plain values only (the level pickles the whole set).
+        """
+        return {"hp": self.hp, "cooldowns": self.cooldowns, "is_blocking": self.is_blocking}
+
+    def restore_snapshot(
+            self: Entity,
+            data: dict[str, Any],
+    ) -> None:
+        """Put the entity back as snapshot() recorded it, when the player dies and the level reverts."""
+        self.hp          = data["hp"]
+        self.cooldowns   = data["cooldowns"]
+        self.is_blocking = data["is_blocking"]
+        return None
+
     def load_attribute(
             self:      Entity,
             data:      dict[str, Any],

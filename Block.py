@@ -90,6 +90,25 @@ class Block(Entity):
         else:
             return None
 
+    def snapshot(
+            self: Block,
+    ) -> dict[str, Any]:
+        """Return the block's revert-point state: its saved state (position, path progress, lock, fall) and more."""
+        data  = super().snapshot()
+        saved = self.save()
+        if saved:
+            data.update(saved[self.name])
+        return data
+
+    def restore_snapshot(
+            self: Block,
+            data: dict[str, Any],
+    ) -> None:
+        """Put the block back as snapshot() recorded it, through the same load() a save file uses."""
+        self.load(data)
+        super().restore_snapshot(data)
+        return None
+
     def save_position(
             self: Block,
     ) -> dict[str, Any]:
@@ -172,6 +191,7 @@ class BreakableBlock(Block):
     ) -> None:
         """Initialize a breakable block with both intact and damaged terrain sprites."""
         super().__init__(level, controller, x, y, width, height, image_master, audios, is_stacked, coord_x = coord_x, coord_y = coord_y, name = name)
+        self.sprite_intact  = self.sprite
         self.sprite_damaged = self.load_image(ASSETS_FOLDER / "Terrain" / "Terrain.png", width, height, image_master, coord_x2, coord_y2, retro = self.level.retro)
         self.cooldowns.update({"get_hit": 0})
         self.purgeable_on_load = True
@@ -202,6 +222,16 @@ class BreakableBlock(Block):
                 )
             self.play_sound("smash_box")
         return dtime_offset
+
+    def restore_snapshot(
+            self: BreakableBlock,
+            data: dict[str, Any],
+    ) -> None:
+        """Put the block back, intact or cracked as it was then."""
+        super().restore_snapshot(data)
+        self.sprite = self.sprite_intact if self.hp >= self.max_hp else self.sprite_damaged
+        self.mask   = pygame.mask.from_surface(self.sprite) if self.sprite else None
+        return None
 
 
 class MovingBlock(Block):
