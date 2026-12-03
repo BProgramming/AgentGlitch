@@ -94,7 +94,7 @@ class AfterimageEffect:
 class VisualEffectsManager:
     """A no-op manager that records ``spawn`` calls.
 
-    ``tests/support/doubles.py`` wraps this in :class:`RecordingVFXManager`, which is
+    ``tests/support/doubles.py`` wraps this in ``RecordingVFXManager``, which is
     what tests actually assert against; this class exists so the stub package exports
     the same three names as the real one.
     """
@@ -106,10 +106,14 @@ class VisualEffectsManager:
     def spawn(self, effect: VisualEffect, time: float = 0.0) -> None:
         self.spawned.append((effect, time))
 
-    def loop(self, dtime: float) -> float:
+    # noinspection PyUnusedParameter
+    @staticmethod
+    def loop(dtime: float) -> float:
         return 0.0
 
-    def draw(self, win: Any, offset: Any = (0, 0)) -> None:
+    # noinspection PyUnusedParameter
+    @staticmethod
+    def draw(win: Any, offset: Any = (0, 0)) -> None:
         return None
 
 
@@ -157,6 +161,7 @@ class STEAMWORKS:  # noqa: N801 - mirrors the SDK's casing
     #: set by a test to make :meth:`initialize` raise that exception instance
     raise_on_initialize: BaseException | None = None
 
+    # noinspection PyUnusedParameter
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         self.UserStats   = _UserStats()
         self.Apps        = _Apps()
@@ -278,10 +283,12 @@ class VideoCapture:
         self._opened = False
 
 
+# noinspection PyUnusedParameter
 def cvtColor(frame: Any, code: int) -> Any:  # noqa: N802
     return frame
 
 
+# noinspection PyUnusedParameter
 def resize(frame: Any, size: Any) -> Any:
     return frame
 
@@ -355,6 +362,7 @@ def install() -> None:
         COLOR_BGR2RGB        = COLOR_BGR2RGB,
     )
 
+    # noinspection PyBroadException
     try:  # pragma: no cover - depends on the interpreter build
         import tkinter  # noqa: F401
         from tkinter import messagebox  # noqa: F401

@@ -50,7 +50,8 @@ class TestConstruction:
         assert isinstance(entity, pygame.sprite.Sprite)
 
     def test_non_blocking_entities_can_be_requested(self, level, controller) -> None:
-        assert Entity(level, controller, 0, 0, 4, 4, is_blocking = False).collide(None) is False
+        ghost = Entity(level, controller, 0, 0, 4, 4, is_blocking = False)
+        assert ghost.collide(ghost) is False
 
 
 class TestGravity:
@@ -176,6 +177,7 @@ class TestLoop:
 
 class TestDraw:
     def test_draws_when_on_screen(self, entity: Entity, surface: pygame.Surface) -> None:
+        assert entity.sprite is not None
         entity.sprite.fill((255, 0, 0, 255))
         entity.rect.topleft = (10, 10)
         entity.draw(surface, 0, 0, {})
@@ -183,6 +185,7 @@ class TestDraw:
 
     def test_the_camera_offset_shifts_the_blit(self, entity: Entity,
                                                surface: pygame.Surface) -> None:
+        assert entity.sprite is not None
         entity.sprite.fill((0, 255, 0, 255))
         entity.rect.topleft = (110, 110)
         entity.draw(surface, 100, 100, {})
@@ -190,7 +193,8 @@ class TestDraw:
 
     @pytest.mark.parametrize("topleft", [(-500, 10), (10, -500), (5000, 10), (10, 5000)])
     def test_off_screen_entities_are_culled(self, entity: Entity, surface: pygame.Surface,
-                                            topleft) -> None:
+                                            topleft: tuple[int, int]) -> None:
+        assert entity.sprite is not None
         entity.sprite.fill((255, 0, 255, 255))
         entity.rect.topleft = topleft
         entity.draw(surface, 0, 0, {})

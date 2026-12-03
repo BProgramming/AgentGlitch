@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import Any, TYPE_CHECKING
+from typing import Any, TYPE_CHECKING, cast
 import math
 import pygame
 import random
@@ -77,6 +77,22 @@ class Actor(Entity):
     WALL_JUMP_PUSH_TIME:   float = 0.25    # seconds for that shove to fade to nothing
     WALL_REGRAB_DELAY:     float = 0.30    # seconds before the wall just left can be grabbed again
     WALL_REGRAB_STRICT:    bool  = True    # touching that wall during the delay restarts it (no hugging the wall)
+    # Clinging needs the lower half of the body against the wall; brief losses of contact (a moving wall pulling
+    # a frame ahead, sub-pixel jitter) are bridged so the state doesn't stutter between clinging and falling.
+    WALL_CONTACT_REACH:    int   = 3       # px beyond the body's edge that still counts as touching the wall
+    WALL_CONTACT_NEAR:     int   = 16      # px gap to a wall still beside the body that the grace below bridges
+    WALL_CONTACT_GRACE:    float = 0.10    # seconds a wall can be out of reach (but near) before the actor lets go
+    # Squish: a moving block that leaves the player buried in a solid block kills them, rather than shoving them
+    # through it. Small overlaps are ignored, and a short nudge out of the overlap is tried first.
+    SQUISH_TOLERANCE:      int   = 4       # px the body may be pressed into a solid before it counts as crushed
+    SQUISH_NUDGE:          int   = 12      # px the player may be nudged to escape a crush
+    # A squished player freezes where they were crushed (no death animation, no falling), flattens against the
+    # wall or ceiling, and respawns sooner than an ordinary death.
+    SQUISH_DEATH_TIME:     float = 0.50    # seconds from the squish to the respawn
+    SQUISH_TIME:           float = 0.12    # seconds the flattening takes
+    SQUISH_SCALE:          float = 0.30    # the crushed dimension, as a fraction of the sprite
+    SQUISH_BULGE_FLAT:     float = 2.00    # width when flattened between a floor and a ceiling, as a multiple
+    SQUISH_BULGE_THIN:     float = 1.25    # height when squeezed thin between walls, as a multiple
     ATTACK_DAMAGE:         int = 10
 
     GET_HIT_COOLDOWN:           float = 1.00
@@ -145,6 +161,7 @@ class Actor(Entity):
                 "attack":                  0.0,
                 "doublejump_effect_trail": 0.0,
                 "wall_regrab":             0.0,
+                "wall_contact":            0.0,
                 # Every actor needs this key, not just the player: die() and
                 # update_state both gate the death animation on its presence.
                 "dead":                    0.0,
@@ -167,6 +184,8 @@ class Actor(Entity):
         self.should_move_vert:  bool                   = True
         self.is_crouching:      bool                   = False
         self.is_wall_jumping:   bool                   = False
+        # Set when squished: the frozen sprite, the crushed axis, the face it's flattened against, and its age.
+        self.squish:            dict | None            = None
         self.wall_side:         MovementDirection | None = None  # Side of the wall being clung to while wall-jumping.
         self.ground_blocks:     list[Entity]             = []    # Blocks the actor is standing on this frame.
         self.wall_push_x:       float                    = 0.0   # Outward shove from the last wall push-off (px/s).
@@ -548,8 +567,6 @@ class Actor(Entity):
     ) -> float:
         """Resolve collisions with actors, hazards, objectives, and blocks, returning the frame-time offset."""
         rect = self.rect
-        if not rect:
-            return 0.0
 
         collided = False
         dtime_offset: float = 0.0
@@ -601,14 +618,14 @@ class Actor(Entity):
                                     self.x_remainder = 0.0
                                     if is_wall:
                                         self.blocked_side = MovementDirection.LEFT
-                                        self.wall_push_x  = max(self.wall_push_x, 0.0)
+                                        self.wall_push_x  = self.wall_push_x if self.wall_push_x > 0 else 0.0
                                 elif self.x_vel >= 0 and rect.centerx <= ent_rect.centerx:
                                     rect.right       = ent_rect.left + (rect.width // 5)
                                     self.x_vel       = 0.0
                                     self.x_remainder = 0.0
                                     if is_wall:
                                         self.blocked_side = MovementDirection.RIGHT
-                                        self.wall_push_x  = min(self.wall_push_x, 0.0)
+                                        self.wall_push_x  = self.wall_push_x if self.wall_push_x < 0 else 0.0
 
                             collided = True
 
@@ -628,11 +645,13 @@ class Actor(Entity):
                             # Hugging the wall you just pushed off keeps you locked out: to climb a single wall you
                             # have to ride the shove out and time your return for just after the delay ends.
                             self.cooldowns["wall_regrab"] = Actor.WALL_REGRAB_DELAY
-                        if collided and self.should_move_vert and self.abilities["can_wall_jump"] and not self.is_wall_jumping and self.direction == wall_side and not just_left:
+                        if (collided and self.should_move_vert and self.abilities["can_wall_jump"] and not self.is_wall_jumping
+                                and self.direction == wall_side and not just_left and self.touching_wall(rect, wall_side)):
                             self.y_vel           = min(self.y_vel, 0.0)
                             self.jump_count      = 0
                             self.is_wall_jumping = True
                             self.wall_side       = self.direction
+                            self.cooldowns["wall_contact"] = Actor.WALL_CONTACT_GRACE
                 elif isinstance(ent, Objective) and self == self.level.player and ent.sprite is None:
                     dtime_offset += ent.get_hit(self)
             elif ent_rect.top <= rect.bottom <= ent_rect.bottom and rect.left + (rect.width // 4) <= ent_rect.right and rect.right - (rect.width // 4) >= ent_rect.left: # noqa
@@ -647,18 +666,197 @@ class Actor(Entity):
                     if rect.bottom != ent_rect.top: # noqa
                         rect.bottom = ent_rect.top # noqa
 
-        if self.y_vel != 0 and not collided and self.is_wall_jumping:
-            if self.direction == MovementDirection.RIGHT:
-                dist_x = (0, 1)
-            else:
-                dist_x = (1, 0)
+        if self == self.level.player and self.hp > 0:
+            dtime_offset += self.__resolve_squish__(rect)
 
-            check_blocks = len(self.level.get_entities_in_range((rect.x, rect.y), dist_x = dist_x, blocks_only = True, include_doors = False))
-
-            if check_blocks == 0:
+        if self.is_wall_jumping:
+            side = self.wall_side or self.direction
+            if self.touching_wall(rect, side):
+                self.cooldowns["wall_contact"] = Actor.WALL_CONTACT_GRACE
+            elif self.cooldowns.get("wall_contact", 0.0) <= 0 or not self.touching_wall(rect, side, Actor.WALL_CONTACT_NEAR):
+                # Let go once the grace runs out, or at once when there's no wall beside the lower body at all
+                # (slid off its end): the grace is for a wall that drifted a few pixels away, not one that ended.
                 self.is_wall_jumping = False
+                self.wall_side       = None
 
         return dtime_offset
+
+    def touching_wall(
+            self: Actor,
+            rect:  pygame.Rect,
+            side:  MovementDirection,
+            reach: int | None = None,
+    ) -> bool:
+        """Whether the lower half of the actor's body is against a blocking block on the given side.
+
+        The body's edge sits a fifth of the sprite in from the rect's (the collision code lets that transparent
+        margin overlap walls), and up to `reach` pixels past that edge (default WALL_CONTACT_REACH) still count.
+        """
+        inset = rect.width // 5
+        reach = Actor.WALL_CONTACT_REACH if reach is None else reach
+        left  = rect.right - inset if side == MovementDirection.RIGHT else rect.left + inset - reach
+        probe = pygame.Rect(left, rect.centery, reach, rect.bottom - rect.centery)
+        return any(ent.rect.colliderect(probe) for ent in self.__solids_near__(rect))
+
+    def __solids_near__(
+            self: Actor,
+            rect: pygame.Rect,
+    ) -> list:
+        """Blocking blocks (static, moving and doors) close enough to the rect to touch it."""
+        candidates = self.level.get_entities_in_range((rect.x, rect.y), dist_x = (1, 2), dist_y = (1, 2), blocks_only = True, include_doors = True)
+        candidates += getattr(self.level, "dynamic_blocks", [])
+        return [ent for ent in candidates if ent is not self and isinstance(ent, Block) and getattr(ent, "is_blocking", True) and ent.rect is not None]
+
+    def __crush__(
+            self:      Actor,
+            rect:      pygame.Rect,
+            solids:    list,
+            tolerance: int = SQUISH_TOLERANCE,
+    ) -> pygame.Rect | None:
+        """Where the body is pressed more than `tolerance` px into a solid, the overlapping area; else None.
+
+        Judged on the sprite's visible pixels inside the body (the rect minus the side margins the collision code
+        lets overlap walls), so transparent padding brushing a block never counts.
+        """
+        inset = rect.width // 5
+        body  = rect.inflate(-2 * inset, 0)
+        for ent in solids:
+            clip = body.clip(ent.rect)
+            if clip.width <= tolerance or clip.height <= tolerance:
+                continue
+            if self.mask is not None and self.mask.get_size() == rect.size:
+                overlap = self.mask.overlap_mask(pygame.Mask(clip.size, fill = True), (clip.x - rect.x, clip.y - rect.y))
+                # get_bounding_rects() returns a list of rects (pygame's type stub wrongly says a single Rect).
+                pixels  = cast(list[pygame.Rect], cast(object, overlap.get_bounding_rects()))
+                if not pixels:
+                    continue
+                clip = pixels[0].unionall(pixels[1:]).move(rect.x, rect.y)
+            if clip.width > tolerance and clip.height > tolerance:
+                return clip
+        return None
+
+    def __resolve_squish__(
+            self: Actor,
+            rect: pygame.Rect,
+    ) -> float:
+        """Nudge the player out of a crush caused by a moving block, or kill them if no short nudge frees them.
+
+        Without this, a moving block shoved the player through walls: the collision code snaps an actor out of
+        each block in turn, and the moving block's snap (resolved last) pushed them into the wall.
+        """
+        reach   = rect.inflate(2, 2)
+        solids  = self.__solids_near__(rect.inflate(2 * Actor.SQUISH_NUDGE, 2 * Actor.SQUISH_NUDGE))
+        movers  = [ent for ent in solids if isinstance(ent, MovingBlock) and ent.rect.colliderect(reach)]
+        if not movers:
+            return 0.0                                   # only moving blocks squish (resizing beside a wall doesn't)
+        crush = self.__crush__(rect, solids)
+        if crush is None:
+            return 0.0
+
+        # Pushed sideways: try down, then up. Carried up or down: try the facing direction, then the other. The
+        # other axis is tried after that. The push comes from the fastest mover touching the player (or, if they've
+        # all stopped, from the overlap's shape: a tall overlap is a squeeze from the sides).
+        mover    = max(movers, key = lambda ent: abs(ent.x_vel) + abs(ent.y_vel))
+        sideways_push = abs(mover.x_vel) >= abs(mover.y_vel) if mover.x_vel or mover.y_vel else crush.height >= crush.width
+        facing   = 1 if self.facing == MovementDirection.RIGHT else -1
+        vertical = [(0, d) for d in range(1, Actor.SQUISH_NUDGE + 1)] + [(0, -d) for d in range(1, Actor.SQUISH_NUDGE + 1)]
+        sideways = [(facing * d, 0) for d in range(1, Actor.SQUISH_NUDGE + 1)] + [(-facing * d, 0) for d in range(1, Actor.SQUISH_NUDGE + 1)]
+        for dx, dy in (vertical + sideways if sideways_push else sideways + vertical):
+            if self.__crush__(rect.move(dx, dy), solids, tolerance = 0) is None:      # a nudge must free them fully
+                rect.move_ip(dx, dy)
+                if dx:
+                    self.x_remainder = 0.0
+                if dy:
+                    self.y_remainder = 0.0
+                return 0.0
+
+        side, anchor = self.__squish_anchor__(rect, solids, sideways_push, mover)
+        fallback     = {"right": crush.left, "left": crush.right, "bottom": rect.bottom}[side]
+        self.squish = {
+            "sprite": self.sprite if self.sprite is not None else self.current_frame(),
+            "axis":   "x" if sideways_push else "y",
+            # The surface the body is flattened against (and follows if it keeps moving), and which side it's on.
+            "anchor": anchor,
+            "side":   side,
+            "face":   fallback,                          # used if there's no anchor block to follow
+            "rect":   rect.copy(),
+            "time":   0.0,
+        }
+        self.hp = 0
+        dtime_offset = self.die()
+        self.cooldowns["dead"] = Actor.SQUISH_DEATH_TIME
+        self.x_vel = self.y_vel = self.push_x = self.push_y = self.wall_push_x = 0.0
+        return dtime_offset
+
+    def __squish_anchor__(
+            self:          Actor,
+            rect:          pygame.Rect,
+            solids:        list,
+            sideways_push: bool,
+            mover:         Entity,
+    ) -> tuple[str, Entity | None]:
+        """The surface a squished player is pinned to, and which side of them it's on.
+
+        Crushed from above or below: whatever is under their feet (the floor when something lands on their head,
+        the lift when it pushes them up into something). Crushed from the side: what they were clinging to (a wall,
+        or the moving block that carried them into one); otherwise the side away from the block that pushed them.
+        """
+        inset = rect.width // 5
+        body  = rect.inflate(-2 * inset, 0)
+        if not sideways_push:
+            under = [ent for ent in solids if rect.centery < ent.rect.top <= rect.bottom + 2
+                     and ent.rect.left < body.right and ent.rect.right > body.left]
+            return "bottom", min(under, key = lambda ent: abs(ent.rect.top - rect.bottom), default = None)
+        if self.is_wall_jumping and self.wall_side is not None:
+            side = "right" if self.wall_side == MovementDirection.RIGHT else "left"
+        else:
+            side = "right" if mover.rect.centerx < rect.centerx else "left"
+        lower = pygame.Rect(body.x, rect.centery, body.width, rect.bottom - rect.centery)
+        if side == "right":
+            beside = [ent for ent in solids if rect.centerx < ent.rect.left <= rect.right + 2
+                      and ent.rect.top < lower.bottom and ent.rect.bottom > lower.top]
+            return side, min(beside, key = lambda ent: abs(ent.rect.left - body.right), default = None)
+        beside = [ent for ent in solids if rect.left - 2 <= ent.rect.right < rect.centerx
+                  and ent.rect.top < lower.bottom and ent.rect.bottom > lower.top]
+        return side, min(beside, key = lambda ent: abs(ent.rect.right - body.left), default = None)
+
+    def squished_sprite(
+            self: Actor,
+    ) -> tuple[pygame.Surface, tuple[int, int]] | None:
+        """The squished sprite and its world position, flattening over SQUISH_TIME; None if not squished."""
+        if self.squish is None or self.squish["sprite"] is None:
+            return None
+        progress = min(self.squish["time"] / Actor.SQUISH_TIME, 1.0) if Actor.SQUISH_TIME > 0 else 1.0
+        progress = 1 - (1 - progress) ** 2                                          # ease out: a fast crunch
+        crushed  = 1 - (1 - Actor.SQUISH_SCALE) * progress
+        bulge    = Actor.SQUISH_BULGE_THIN if self.squish["axis"] == "x" else Actor.SQUISH_BULGE_FLAT
+        bulged   = 1 + (bulge - 1) * progress
+        sprite   = self.squish["sprite"]
+        rect     = self.squish["rect"]
+        width, height = sprite.get_size()
+        scale_x, scale_y = (crushed, bulged) if self.squish["axis"] == "x" else (bulged, crushed)
+        size_x   = round(width * scale_x)
+        size_y   = round(height * scale_y)
+        size     = (size_x if size_x > 0 else 1, size_y if size_y > 0 else 1)
+        image    = pygame.transform.scale(sprite, size)
+        # Pin the visible pixels (not the transparent padding) to the face that crushed them; along the other axis the
+        # bulge spreads evenly from the centre of the visible pixels.
+        seen     = sprite.get_bounding_rect()
+        left, right   = round(seen.left * scale_x), round(seen.right * scale_x)
+        top, bottom   = round(seen.top * scale_y), round(seen.bottom * scale_y)
+        side   = self.squish["side"]
+        anchor = self.squish["anchor"]
+        if anchor is not None and anchor.rect is not None:
+            face = {"right": anchor.rect.left, "left": anchor.rect.right, "bottom": anchor.rect.top}[side]
+        else:
+            face = self.squish["face"]
+        if side == "bottom":                             # flattened down onto what's under their feet
+            x = rect.x + round((seen.left + seen.right) / 2) - (left + right) // 2
+            y = face - bottom
+        else:                                            # squeezed thin against the wall or block
+            x = face - right if side == "right" else face - left
+            y = rect.y + round((seen.top + seen.bottom) / 2) - (top + bottom) // 2
+        return image, (x, y)
 
     @property
     def has_death_animation(
@@ -858,9 +1056,14 @@ class Actor(Entity):
         """Advance the actor: healing, projectiles, resizing, motion, caching, and state."""
         dtime_offset: float = super().loop(dtime)
 
+        if self.squish is not None:
+            self.squish["time"] += dtime                 # frozen where crushed: no falling, no death animation
+            return dtime_offset
+
         self.animation_count += dtime
 
-        if self.abilities["can_heal"] and 0 < self.hp < self.max_hp and self.cooldowns["heal"] <= 0:
+        can_heal_now = self.abilities["can_heal"] and self.cooldowns["heal"] <= 0
+        if can_heal_now and 0 < self.hp < self.max_hp:
             self.hp = min(self.max_hp, self.hp + ((self.max_hp * dtime) / (50 * self.difficulty)))
 
         if len(self.active_projectiles) > 0:
@@ -871,16 +1074,22 @@ class Actor(Entity):
                     dtime_offset += proj.loop(dtime)
 
         if (self == self.level.player or self.patrol_path is not None) and self.state != MovementState.WIND_UP and self.state != MovementState.WIND_DOWN:
+            # Both pushes decay towards zero without overshooting it (written out rather than with max/min, whose
+            # type stubs blur the result's type).
+            decay = Actor.HORIZ_PUSH_DECAY_RATE * dtime
             if self.push_x > 0:
-                self.push_x = max(self.push_x - (Actor.HORIZ_PUSH_DECAY_RATE * dtime), 0)
+                self.push_x = self.push_x - decay if self.push_x > decay else 0.0
             elif self.push_x < 0:
-                self.push_x = min(self.push_x + (Actor.HORIZ_PUSH_DECAY_RATE * dtime), 0)
+                self.push_x = self.push_x + decay if -self.push_x > decay else 0.0
 
             if self.wall_push_x != 0:
-                fade             = (Actor.WALL_JUMP_PUSH / Actor.WALL_JUMP_PUSH_TIME) * dtime
-                self.wall_push_x = max(self.wall_push_x - fade, 0.0) if self.wall_push_x > 0 else min(self.wall_push_x + fade, 0.0)
+                fade = (Actor.WALL_JUMP_PUSH / Actor.WALL_JUMP_PUSH_TIME) * dtime
+                if self.wall_push_x > 0:
+                    self.wall_push_x = self.wall_push_x - fade if self.wall_push_x > fade else 0.0
+                else:
+                    self.wall_push_x = self.wall_push_x + fade if -self.wall_push_x > fade else 0.0
 
-            self.push_y           = 0
+            self.push_y           = 0.0
             self.should_move_vert = True
 
             if self.hp <= 0:
@@ -939,7 +1148,7 @@ class Actor(Entity):
                 if self.should_move_vert:
                     self.y_vel += self.gravity * dtime
 
-                if self.x_vel + self.push_x + self.wall_push_x != 0 or self.y_vel + self.push_y != 0:
+                if self.x_vel + self.push_x + float(self.wall_push_x) != 0 or self.y_vel + self.push_y != 0:
                     if self.level.player.is_slow_time and self != self.level.player:
                         self.x_vel /= 2
                         self.y_vel /= 2
@@ -974,7 +1183,11 @@ class Actor(Entity):
                 for proj in self.active_projectiles:
                     proj.draw(win, offset_x, offset_y, master_volume)
 
-            if self.sprite and self.rect and -self.rect.width < adj_x_image <= window_width and -self.rect.height < adj_y_image <= window_height:
+            squished = self.squished_sprite()
+            if squished is not None:
+                image, (x, y) = squished
+                win.blit(image, (x - offset_x, y - offset_y))
+            elif self.sprite and self.rect and -self.rect.width < adj_x_image <= window_width and -self.rect.height < adj_y_image <= window_height:
                 self.update_sprite()
                 self.update_geo()
 

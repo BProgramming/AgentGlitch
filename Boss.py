@@ -9,6 +9,7 @@ from Helpers import validate_file_list, PathPoint
 from Trigger import Trigger
 
 if TYPE_CHECKING:
+    from pathlib import Path
     from Controller import Controller
     from Level import Level
 
@@ -56,7 +57,7 @@ class Boss(NonPlayer):
             proj_sprite = proj_sprite,
             name        = name,
         )
-        self.music:              list[str] | None    = validate_file_list("Music", list(music.split(" ")), "mp3") if music else None
+        self.music:              list[Path] | None   = validate_file_list("Music", list(music.split(" ")), "mp3") if music else None
         self.music_is_playing:   bool                = False
         self.is_animated_attack: bool                = True
         self.audio_trigger_frames.update({"WIND_UP": [0], "ATTACK_ANIM": [0], "WIND_DOWN": [0]})

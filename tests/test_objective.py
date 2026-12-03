@@ -107,7 +107,8 @@ class TestCollection:
         played: list = []
 
         class _Channel:
-            def play(self, sound): played.append(sound)
+            @staticmethod
+            def play(sound): played.append(sound)
             def set_volume(self, *a): pass
 
         monkeypatch.setattr(pygame.mixer, "find_channel", lambda *a, **k: _Channel())

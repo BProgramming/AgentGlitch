@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 import math
 import random
 import pygame
@@ -17,6 +17,7 @@ from Helpers import (
 from SimpleVFX.SimpleVFX import VisualEffect, ImageDirection
 
 if TYPE_CHECKING:
+    from Actor import Actor
     from Controller import Controller
     from Level import Level
 
@@ -83,11 +84,29 @@ class Block(Entity):
     def save(
             self: Block,
     ) -> dict | None: # noqa
-        """Return the block's saved state, or None if it is undamaged."""
+        """Return the block's saved state, or None once it has been destroyed."""
         if self.hp != 0:
             return super().save()
         else:
             return None
+
+    def save_position(
+            self: Block,
+    ) -> dict[str, Any]:
+        """Return where a block that moves is, sub-pixel fraction included, for its save data."""
+        return {"x y": (self.rect.x, self.rect.y), "remainder": (self.x_remainder, self.y_remainder)}
+
+    def load_position(
+            self: Block,
+            data: dict[str, Any],
+    ) -> None:
+        """Put a moving block back where its save data says it was. Saves made before blocks recorded a position
+        have none, and leave the block where the level placed it."""
+        if data.get("x y") is not None:
+            self.rect.x, self.rect.y = data["x y"]
+        if data.get("remainder") is not None:
+            self.x_remainder, self.y_remainder = data["remainder"]
+        return None
 
     def play_sound(
             self: Block,
@@ -243,6 +262,39 @@ class MovingBlock(Block):
         self.should_move_horiz = self.should_move_vert = True
         self.cooldowns.update({"wait": 0.0})
 
+    def save(
+            self: MovingBlock,
+    ) -> dict:
+        """Return the block's position and where it is along its path, so a reload carries on from there."""
+        return {
+            self.name: {
+                "hp":         self.hp,
+                **self.save_position(),
+                "path index": self.patrol_path_index,
+                "direction":  int(self.direction) if self.direction is not None else None,
+                "wait":       self.cooldowns["wait"],
+                "is_enabled": self.is_enabled,
+                "hold":       self.hold,
+            },
+        }
+
+    def load(
+            self: MovingBlock,
+            data: dict[str, Any],
+    ) -> None:
+        """Restore the block's position, path progress and whether it is running."""
+        super().load(data)
+        self.load_position(data)
+        if data.get("path index") is not None and self.patrol_path and -len(self.patrol_path) <= data["path index"] < len(self.patrol_path):
+            self.patrol_path_index = data["path index"]
+        if data.get("direction") is not None:
+            self.direction = self.facing = MovementDirection(data["direction"])
+        if data.get("wait") is not None:
+            self.cooldowns["wait"] = data["wait"]
+        self.load_attribute(data, "is_enabled")
+        self.load_attribute(data, "hold")
+        return None
+
     def increment_patrol_index(
             self: MovingBlock,
     ) -> None:
@@ -265,18 +317,21 @@ class MovingBlock(Block):
         """Move toward the current waypoint, pausing at flagged wait points."""
         self.should_move_horiz = self.should_move_vert = False
         if self.rect and self.patrol_path and self.cooldowns["wait"] <= 0:
+            top_speed = float(abs(self.speed))
             target_x = self.patrol_path[self.patrol_path_index].x - self.rect.x
             if target_x != 0:
                 self.direction = (MovementDirection.RIGHT if target_x >= 0 else MovementDirection.LEFT)
                 if self.direction:
-                    self.x_vel     = min(abs(target_x) / dtime, abs(self.speed)) * float(self.direction)
+                    wanted         = abs(target_x) / dtime              # no faster than lands it on the waypoint
+                    self.x_vel     = (wanted if wanted < top_speed else top_speed) * float(self.direction)
                     self.should_move_horiz = True
             else:
                 self.x_remainder = 0.0
 
             target_y = self.patrol_path[self.patrol_path_index].y - self.rect.y
             if target_y != 0:
-                self.y_vel = min(abs(target_y) / dtime, abs(self.speed)) * (1 if target_y >= 0 else -1)
+                wanted     = abs(target_y) / dtime
+                self.y_vel = (wanted if wanted < top_speed else top_speed) * (1.0 if target_y >= 0 else -1.0)
                 self.should_move_vert = True
             else:
                 self.y_remainder = 0.0
@@ -368,8 +423,6 @@ class MovingBlock(Block):
             dtime: float,
     ) -> list:
         """Return the actors standing on top of this block (feet within one frame's travel of its top)."""
-        if not self.rect:
-            return []
         tolerance = math.ceil(abs(self.y_vel) * dtime) + 2
         riders    = []
         for actor in [self.level.player] + list(getattr(self.level, "enemies", [])):
@@ -383,7 +436,7 @@ class MovingBlock(Block):
 
     def __carry_rider__(
             self:  MovingBlock,
-            rider: Entity,
+            rider: Actor,
     ) -> None:
         """Keep a rider's feet on this block's top as it descends, instead of letting them free-fall after it.
 
@@ -393,8 +446,7 @@ class MovingBlock(Block):
         if self.rect and rider.rect:
             rider.rect.bottom = self.rect.top
             rider.y_vel       = 0.0
-            if hasattr(rider, "y_remainder"):
-                rider.y_remainder = 0.0
+            rider.y_remainder = 0.0
         return None
 
 
@@ -467,6 +519,31 @@ class Door(MovingBlock):
         self.patrol_path_closed = [PathPoint(x, y)]
         self.is_open            = False
         self.direction          = self.facing = MovementDirection.LEFT
+
+    def save(
+            self: Door,
+    ) -> dict:
+        """Return the door's position and path progress, plus whether it is open and whether it is locked."""
+        data = super().save()
+        data[self.name].update({"is_open": self.is_open, "is_locked": self.is_locked})
+        return data
+
+    def load(
+            self: Door,
+            data: dict[str, Any],
+    ) -> None:
+        """Restore the door mid-slide, heading the way it was going, with the sprite for its lock state; quietly,
+        unlike open() and close()."""
+        if data.get("is_open") is not None:
+            self.is_open     = data["is_open"]
+            self.patrol_path = self.patrol_path_open if self.is_open else self.patrol_path_closed
+        if data.get("is_locked") is not None:
+            if data["is_locked"]:
+                self.lock()
+            else:
+                self.unlock()
+        super().load(data)
+        return None
 
     def open(
             self: Door,
@@ -573,6 +650,31 @@ class MovableBlock(Block):
         self.start_x, self.start_y = int(x), int(y)
         self.x_vel = self.y_vel = self.push_x = self.push_y = 0.0
         self.should_move_horiz = self.should_move_vert = True
+
+    def save(
+            self: MovableBlock,
+    ) -> dict:
+        """Return where the block has been pushed to, and how it is moving."""
+        return {
+            self.name: {
+                "hp":       self.hp,
+                **self.save_position(),
+                "velocity": (self.x_vel, self.y_vel),
+                "push_x":   self.push_x,
+            },
+        }
+
+    def load(
+            self: MovableBlock,
+            data: dict[str, Any],
+    ) -> None:
+        """Restore where the block was pushed to, and how it was moving."""
+        super().load(data)
+        self.load_position(data)
+        if data.get("velocity") is not None:
+            self.x_vel, self.y_vel = data["velocity"]
+        self.load_attribute(data, "push_x")
+        return None
 
     def collide(
             self: MovableBlock,
@@ -733,7 +835,8 @@ class Hazard(Block):
         if scale == self.difficulty:
             return None
 
-        self.attack_damage *= scale / self.difficulty
+        if self.attack_damage is not None:
+            self.attack_damage *= scale / self.difficulty
         self.difficulty     = scale
         return None
 
@@ -904,14 +1007,54 @@ class FallingHazard(Hazard):
         self.drop_x      = drop_x
         self.drop_y      = drop_y
         self.fire_once   = fire_once
-        self.has_fired   = False
-        self.should_fire = False
-        self.y_vel       = 0.0
+        self.has_fired:   bool  = False
+        self.should_fire: bool  = False
+        self.y_vel:       float = 0.0
         # pygame.Rect is integer-only, so the sub-pixel part of each step is carried
         # here rather than being truncated away frame by frame.
         self.fall_offset: float = 0.0
         self.resting_on:  Entity | None = None   # What it last landed on, so landing effects play once per contact.
+        # The name of what it rested on when the game was saved: resolved on its first frame after a reload (when
+        # everything has its loaded position), so landing back on it doesn't replay the landing effects.
+        self.resting_on_name: str | None = None
         self.cooldowns.update({"reset_time": 0.0, "landing_effect": 0.0})
+        # A fire-once hazard that has fallen is gone, so it is missing from the save: don't rebuild it on a reload.
+        self.purgeable_on_load = fire_once
+
+    def save(
+            self: FallingHazard,
+    ) -> dict:
+        """Return where the hazard is, whether it has dropped, and how its fall and reset are going."""
+        return {
+            self.name: {
+                "hp":          self.hp,
+                **self.save_position(),
+                "has_fired":   self.has_fired,
+                "should_fire": self.should_fire,
+                "y_vel":       self.y_vel,
+                "fall_offset": self.fall_offset,
+                "reset_time":  self.cooldowns["reset_time"],
+                "resting_on":  getattr(self.resting_on, "name", None),
+            },
+        }
+
+    def load(
+            self: FallingHazard,
+            data: dict[str, Any],
+    ) -> None:
+        """Restore the hazard mid-fall, landed, or waiting to reset, as it was when saved."""
+        super().load(data)
+        self.load_position(data)
+        self.load_attribute(data, "has_fired")
+        self.load_attribute(data, "should_fire")
+        self.load_attribute(data, "y_vel")
+        self.load_attribute(data, "fall_offset")
+        if data.get("reset_time") is not None:
+            self.cooldowns["reset_time"] = data["reset_time"]
+        self.resting_on      = None
+        self.resting_on_name = data.get("resting_on")
+        self.update_sprite()
+        return None
 
     @property
     def is_falling(
@@ -942,22 +1085,20 @@ class FallingHazard(Hazard):
             step: int,
     ) -> Entity | None:
         """Return the highest thing under the hazard that this frame's fall of `step` px would reach, if any."""
-        if not self.rect:
-            return None
         ents = self.level.get_entities_in_range((self.rect.x, self.rect.y + step), blocks_only=True)
         # falling hazards in the same column too, so one can land on (and knock loose) another
         column = self.level.falling_hazards.get(int(self.rect.x / self.level.block_size))
         if column is not None:
             ents = ents + list(column)
-        blocker = None
+        blocker, blocker_top = None, None
         for ent in ents:
             rect = getattr(ent, "rect", None)
             if ent is self or not rect or rect.right <= self.rect.left or rect.left >= self.rect.right:
                 continue
             # anything whose top lies within this frame's fall (or that it is already overlapping)
             if rect.top < self.rect.bottom + step + 1 and rect.bottom > self.rect.bottom - 1:
-                if blocker is None or rect.top < blocker.rect.top:
-                    blocker = ent
+                if blocker_top is None or rect.top < blocker_top:
+                    blocker, blocker_top = ent, rect.top
         return blocker
 
     def update_sprite(
@@ -1020,6 +1161,10 @@ class FallingHazard(Hazard):
             # be checked after the fact, so a hazard sank up to a frame's fall into what it hit and was then snapped
             # back up onto it -- a visible upward hop on every landing, repeated at each link of a cascade.
             blocker = self.__first_blocker__(step)
+            if self.resting_on_name is not None:
+                if blocker is not None and getattr(blocker, "name", None) == self.resting_on_name:
+                    self.resting_on = blocker       # still sitting where it was saved: not a fresh landing
+                self.resting_on_name = None
             if blocker is None:
                 self.resting_on   = None
                 self.fall_offset  = total - step

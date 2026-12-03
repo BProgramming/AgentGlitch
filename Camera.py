@@ -167,23 +167,29 @@ class Camera:
             glitches:      list | None = None,
     ) -> None:
         """Draw the background, level, foreground, HUD, and any glitch overlays."""
-        visible_screen = pygame.Rect(self.offset_x, self.offset_y, self.width, self.height)
+        # Particle effects can nudge the whole picture (e.g. film gate weave); the HUD and glitches stay put.
+        jitter_x, jitter_y = self.level.view_jitter if self.level else (0, 0)
+        offset_x, offset_y = self.offset_x + jitter_x, self.offset_y + jitter_y
+        visible_screen = pygame.Rect(offset_x, offset_y, self.width, self.height)
 
         if self.bg_image:
             if len(self.bg_tileset) == 1:
                 # Clipped to the image: subsurface() refuses a rect that does not fit
                 # inside the source, so a background smaller than the window would
                 # otherwise take the game down on the first frame.
-                self.win.blit(self.bg_image, (0, 0), visible_screen.clip(self.bg_image.get_rect()))
+                # Drawn where the clipped area sits on screen, so an offset just past the edge still lines up.
+                area = visible_screen.clip(self.bg_image.get_rect())
+                self.win.blit(self.bg_image, (area.x - visible_screen.x, area.y - visible_screen.y), area)
             else:
                 for tile in self.bg_tileset:
-                    self.win.blit(self.bg_image, (tile[0] - self.offset_x, tile[1] - self.offset_y))
+                    self.win.blit(self.bg_image, (tile[0] - offset_x, tile[1] - offset_y))
 
         if self.level:
-            self.level.draw(self.win, self.offset_x, self.offset_y, master_volume)
+            self.level.draw(self.win, offset_x, offset_y, master_volume)
 
         if self.fg_image is not None:
-            self.win.blit(self.fg_image, (0, 0), visible_screen.clip(self.fg_image.get_rect()))
+            area = visible_screen.clip(self.fg_image.get_rect())
+            self.win.blit(self.fg_image, (area.x - visible_screen.x, area.y - visible_screen.y), area)
 
         if self.hud and self.level:
             self.hud.boss_hp_pct = self.level.boss_hp_pct

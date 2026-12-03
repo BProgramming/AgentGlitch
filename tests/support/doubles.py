@@ -45,15 +45,16 @@ class RecordingVFXManager:
     def spawn(self, effect: Any, time: float = 0.0) -> None:
         self.spawned.append((effect, time))
 
-    def loop(self, dtime: float) -> float:
+    @staticmethod
+    def loop(_dtime: float) -> float:
         return 0.0
 
-    def draw(self, win: pygame.Surface, offset: tuple[float, float] = (0, 0)) -> None:
+    def draw(self, _win: pygame.Surface, _offset: tuple[float, float] = (0, 0)) -> None:
         self.draw_calls += 1
 
     # -- assertions helpers ------------------------------------------------- #
     @property
-    def image_names(self) -> list[str]:
+    def image_names(self) -> list[str | None]:
         """The ``image_name`` of every spawned effect, in spawn order."""
         return [getattr(effect, "image_name", None) for effect, _ in self.spawned]
 
@@ -94,7 +95,8 @@ class StubGamepad:
         self.rumbles.append((low, high, duration))
         return True
 
-    def stop_rumble(self) -> None:
+    @staticmethod
+    def stop_rumble() -> None:
         return None
 
     def get_axis(self, axis: int) -> float:
@@ -107,17 +109,16 @@ class StubGamepad:
 # --------------------------------------------------------------------------- #
 # controller
 # --------------------------------------------------------------------------- #
-class StubController:
+class StubController(RealController):
     """The attribute surface of ``Controller`` that entities actually touch.
 
-    Layout tables are the real class attributes, so a binding change in
-    ``Controller`` shows up here immediately.
+    A subclass so it type-checks wherever a ``Controller`` is expected and inherits the
+    real layout tables, so a binding change in ``Controller`` shows up here immediately.
+    Only ``__init__`` and the methods below are replaced; ``Controller.__init__`` (menus,
+    selectors, the whole asset tree) is never invoked.
     """
 
-    KEYBOARD_LAYOUTS  = RealController.KEYBOARD_LAYOUTS
-    GAMEPAD_LAYOUTS   = RealController.GAMEPAD_LAYOUTS
-    JOYSTICK_TOLERANCE = RealController.JOYSTICK_TOLERANCE
-
+    # noinspection PyMissingConstructor
     def __init__(
             self,
             win:        pygame.Surface | None = None,
@@ -208,6 +209,7 @@ class StubLevel(Level):
     Only ``__init__`` is replaced, and ``Level.__init__`` is never invoked.
     """
 
+    # noinspection PyMissingConstructor
     def __init__(  # noqa: PLR0913 - mirrors the fields Level.__init__ sets
             self,
             controller:      Any,
@@ -254,6 +256,7 @@ class StubLevel(Level):
         self.enemies:    list = []
         self.objectives: list = []
         self.objectives_collected: list = []
+        self.triggers_fired:       list = []
 
         self.static_blocks: list[list] = [
             [None] * width_blocks for _ in range(height_blocks)

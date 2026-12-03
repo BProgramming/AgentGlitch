@@ -188,6 +188,15 @@ class TestStaticBlockSlice(object):
         rows = level.__get_static_block_slice__(window, 0, 0)
         assert len(rows[0]) == 3   # int(2 * 1.5) columns
 
+    def test_an_offset_just_past_the_top_left_edge_still_shows_the_blocks(self, level,
+                                                                         make_block) -> None:
+        """Film gate weave can nudge the camera to -1 px; a negative index used to empty the slice."""
+        block = make_block(col = 0, row = 0)
+        window = pygame.Surface((level.block_size * 2, level.block_size * 2))
+        for offset in ((-1, 0), (0, -1), (-1, -1)):
+            rows = level.__get_static_block_slice__(window, *offset)
+            assert block in [b for row in rows for b in row], offset
+
 
 # --------------------------------------------------------------------------- #
 # purging
@@ -480,6 +489,7 @@ class TestDraw:
 
     def test_particle_effects_are_drawn_last(self, level, player, surface, window) -> None:
         effect = level.gen_particle_effect("RAIN", window)
+        assert effect is not None
         level.particle_effects.append(effect)
         order: list[str] = []
         effect.draw = lambda *a, **k: order.append("effect")     # type: ignore[method-assign]

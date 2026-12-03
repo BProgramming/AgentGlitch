@@ -102,7 +102,8 @@ class TestButton:
 # Bar
 # --------------------------------------------------------------------------- #
 class TestBar:
-    def _bar(self, controller, value, rng = (0, 100)) -> Bar:
+    @staticmethod
+    def _bar(controller, value, rng = (0, 100)) -> Bar:
         return Bar(controller, 0, 0, 200, 60, value, rng)
 
     @pytest.mark.parametrize("value, expected", [(0, 0.0), (50, 0.5), (100, 1.0)])
@@ -510,6 +511,7 @@ class TestFades:
         menu.fade_out()
         assert menu.screen_normal.get_alpha() <= 8
 
+    # noinspection PyUnresolvedReferences
     def test_fading_music_loads_the_first_track_when_nothing_is_playing(
             self, controller, click_items, monkeypatch: pytest.MonkeyPatch) -> None:
         loaded: list = []
@@ -524,6 +526,7 @@ class TestFades:
         menu.fade_music()
         assert loaded
 
+    # noinspection PyUnresolvedReferences
     def test_fading_music_fades_out_whatever_is_playing(self, controller, click_items,
                                                         monkeypatch: pytest.MonkeyPatch) -> None:
         faded: list = []

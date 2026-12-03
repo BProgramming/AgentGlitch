@@ -8,6 +8,8 @@ and the factory disagree about a constructor argument, this is where it shows up
 
 from __future__ import annotations
 
+from typing import Any
+
 import pygame
 import pytest
 
@@ -28,19 +30,21 @@ pytestmark = pytest.mark.integration
 
 @pytest.fixture
 def game_world(window, sprite_master, image_master, player_audios, enemy_audios,
-               block_audios, message_audios):
+               block_audios, message_audios) -> dict[str, Any]:
     """A real Level, wired to a controller, HUD and camera, ready to be stepped."""
     from Helpers import load_levels, load_object_dicts
 
     controller = StubController(win = window)
-    vfx        = RecordingVFXManager()
+    vfx: Any   = RecordingVFXManager()     # duck-types SimpleVFX.VisualEffectsManager
     loading    = pygame.Surface((64, 64), pygame.SRCALPHA)
+    levels, objects = load_levels("Levels"), load_object_dicts("ReferenceDicts/GameObjects")
+    assert levels is not None and objects is not None
 
     level = Level(
         LEVEL_NAME,
-        load_levels("Levels"),
+        levels,
         META_DICT,
-        load_object_dicts("ReferenceDicts/GameObjects"),
+        objects,
         sprite_master,
         image_master,
         player_audios,
@@ -112,10 +116,12 @@ class TestLevelBuild:
         from Helpers import load_levels, load_object_dicts
 
         controller = StubController(win = window)
-        level = Level("RETROLEVEL", load_levels("Levels"), META_DICT,
-                      load_object_dicts("ReferenceDicts/GameObjects"), sprite_master,
+        levels, objects = load_levels("Levels"), load_object_dicts("ReferenceDicts/GameObjects")
+        assert levels is not None and objects is not None
+        vfx: Any = RecordingVFXManager()
+        level = Level("RETROLEVEL", levels, META_DICT, objects, sprite_master,
                       image_master, player_audios, enemy_audios, block_audios,
-                      message_audios, RecordingVFXManager(), window, controller,
+                      message_audios, vfx, window, controller,
                       pygame.Surface((16, 16), pygame.SRCALPHA))
         assert level.retro is True
         assert level.player.is_retro is True
@@ -129,7 +135,8 @@ class TestLevelBuild:
 
 @pytest.mark.slow
 class TestRunningFrames:
-    def _step(self, world, frames: int = 30, dtime: float = 1 / 150) -> None:
+    @staticmethod
+    def _step(world, frames: int = 30, dtime: float = 1 / 150) -> None:
         level = world["level"]
         for _ in range(frames):
             level.time += dtime
@@ -207,6 +214,7 @@ class TestSaveRoundTrip:
 
         SaveLoad.save(level, None, controller)
         data = SaveLoad.load_part1()
+        assert data is not None
         for enemy in level.enemies:
             data.pop(enemy.name, None)
 

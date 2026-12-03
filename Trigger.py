@@ -62,6 +62,17 @@ class Trigger(Entity):
         self.has_fired = info["has_fired"]
         return None
 
+    def restore(
+            self: Trigger,
+    ) -> None:
+        """Re-apply what firing this trigger left behind in the level, without firing it again.
+
+        Called when a save is loaded, for triggers that had fired. Lasting changes (an elevator switched on, a door
+        unlocked, an entity spawned) are rebuilt here; one-off events (cinematics, text, sounds, camera moves,
+        achievements, saves, level changes) are not replayed. The base trigger leaves nothing behind.
+        """
+        return None
+
     @staticmethod
     def __unpack_input__(
             value: dict,
@@ -332,6 +343,17 @@ class ObjectiveTrigger(Trigger):
                 self.controller.activate_objective(self.value["target"], self.value["value"])
             return time.perf_counter() - start
 
+    def restore(
+            self: ObjectiveTrigger,
+    ) -> None:
+        """Re-activate (or deactivate) the target objectives, without the popup or changing the current objective."""
+        if self.value and isinstance(self.value, dict) and isinstance(self.value["target"], str) and isinstance(self.value["value"], bool):
+            group = self.value["target"].casefold().split(" ")[0]
+            for objective in self.level.objectives:
+                if objective.name.casefold().split(" ")[0] == group:
+                    objective.is_active = self.value["value"]
+        return None
+
 
 class PropertyTrigger(Trigger):
     def __init__(
@@ -361,6 +383,13 @@ class PropertyTrigger(Trigger):
             self.has_fired = True
             set_property(self, self.value)
             return time.perf_counter() - start
+
+    def restore(
+            self: PropertyTrigger,
+    ) -> None:
+        """Set the property again (e.g. an elevator's is_enabled, a door's is_locked)."""
+        set_property(self, self.value)
+        return None
 
 
 class RevertTrigger(Trigger):
@@ -530,31 +559,44 @@ class SpawnTrigger(Trigger):
             ent:  Entity | None,
     ) -> float:
         """Build a fresh entity, file it into the level, and return the frame-time offset."""
-        from NonPlayer import NonPlayer
-        from Objective import Objective
         if self.fire_once and self.has_fired:
             return 0.0
         else:
             start          = time.perf_counter()
             self.has_fired = True
-
-            spawned = self.__spawn__()
-            if spawned is not None:
-                spawned.link_triggers(self.level.triggers)
-
-                if isinstance(spawned, Trigger):
-                    self.level.triggers.append(spawned)
-                elif isinstance(spawned, NonPlayer):
-                    self.level.enemies.append(spawned)
-                    self.level.enemies_available += 1
-                elif isinstance(spawned, Hazard):
-                    self.level.hazards.append(spawned)
-                elif isinstance(spawned, Block):
-                    self.level.blocks.append(spawned)
-                elif isinstance(spawned, Objective):
-                    self.level.objectives.append(spawned)
-                    self.level.objectives_available += 1
+            self.__add_spawn__()
             return time.perf_counter() - start
+
+    def restore(
+            self: SpawnTrigger,
+    ) -> None:
+        """Spawn the entity again; its own saved state (or its absence, if it was destroyed) is applied after."""
+        self.__add_spawn__()
+        return None
+
+    def __add_spawn__(
+            self: SpawnTrigger,
+    ) -> None:
+        """Build the entity and file it into the level."""
+        from NonPlayer import NonPlayer
+        from Objective import Objective
+        spawned = self.__spawn__()
+        if spawned is not None:
+            spawned.link_triggers(self.level.triggers)
+
+            if isinstance(spawned, Trigger):
+                self.level.triggers.append(spawned)
+            elif isinstance(spawned, NonPlayer):
+                self.level.enemies.append(spawned)
+                self.level.enemies_available += 1
+            elif isinstance(spawned, Hazard):
+                self.level.hazards.append(spawned)
+            elif isinstance(spawned, Block):
+                self.level.blocks.append(spawned)
+            elif isinstance(spawned, Objective):
+                self.level.objectives.append(spawned)
+                self.level.objectives_available += 1
+        return None
 
 
 class SwapLevelTrigger(Trigger):

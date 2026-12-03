@@ -29,12 +29,12 @@ class CinematicType(Enum):
 class CinematicsManager:
     def __init__(
             self:           CinematicsManager,
-            files:          dict[str, str] | list[dict[str, str]] | tuple[dict[str, str]],
+            files:          dict[str, Any] | list[dict[str, Any]] | tuple[dict[str, Any], ...],
             controller:     Controller,
             player_sprites: dict[str, list[pygame.Surface]] | None = None,
     ) -> None:
         """Initialize the manager and load all provided cinematic definitions."""
-        self.cinematics = {}
+        self.cinematics: dict[str, Cinematic] = {}
         self.queued     = []
         self.load(files, controller, player_sprites)
 
@@ -46,7 +46,7 @@ class CinematicsManager:
 
     def load(
             self:           CinematicsManager,
-            files:          dict[str, Any] | list[dict[str, Any]] | tuple[dict[str, Any]],
+            files:          dict[str, Any] | list[dict[str, Any]] | tuple[dict[str, Any], ...],
             controller:     Controller,
             player_sprites: dict[str, list[pygame.Surface]] | None,
     ) -> None:
@@ -159,8 +159,8 @@ class Cinematic:
             controller:        Controller,
             player_sprites:    dict[str, list[pygame.Surface]] | None,
             player_blit:       list[dict[str, str | int | list[int]]] | None = None,
-            pause_key:         str | list[str] | tuple[str] | None           = None,
-            text:              str | None                                    = None,
+            pause_key:         str | list[str] | tuple[str, ...] | None           = None,
+            text:              list[str] | None                              = None,
             should_glitch:     bool                                          = False,
             should_fade_in:    bool                                          = True,
             should_fade_out:   bool                                          = True,
@@ -188,8 +188,8 @@ class Cinematic:
                     if coord[1] < 0:
                         coord[1] += self.cinematic.get_height()
                     self.cinematic.blit(player_sprites[anim][frame], coord)
-        self.pause_key:         str | list[str] | tuple[str] | None = pause_key
-        self.text:              str | None                          = text
+        self.pause_key:         str | list[str] | tuple[str, ...] | None = pause_key
+        self.text:              list[str] | None                    = text
         self.should_glitch:     bool                                = should_glitch
         self.should_fade_in:    bool                                = should_fade_in
         self.should_fade_out:   bool                                = should_fade_out
@@ -261,9 +261,9 @@ class Cinematic:
             slide:           pygame.Surface,
             controller:      Controller,
             win:             pygame.Surface,
-            text:            str | None                          = None,
+            text:            list[str] | None                    = None,
             should_glitch:   bool                                = False,
-            pause_key:       str | list[str] | tuple[str] | None = None,
+            pause_key:       str | list[str] | tuple[str, ...] | None = None,
             should_fade_in:  bool                                = True,
             should_fade_out: bool                                = True,
             can_scale_up:    bool                                = True,
@@ -366,9 +366,9 @@ class Cinematic:
             video:           cv2.VideoCapture,
             controller:      Controller,
             win:             pygame.Surface,
-            text:            str | None                          = None,
+            text:            list[str] | None                    = None,
             should_glitch:   bool                                = False,
-            pause_key:       str | list[str] | tuple[str] | None = None,
+            pause_key:       str | list[str] | tuple[str, ...] | None = None,
             should_fade_in:  bool                                = True,
             should_fade_out: bool                                = True,
             can_scale_up:    bool                                = True,

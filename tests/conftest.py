@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import shutil
 import sys
+from collections.abc import Iterator
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -24,7 +26,7 @@ from support import bootstrap  # noqa: E402
 ENVIRONMENT  = bootstrap.boot(open_display = True)
 SANDBOX_HOME = ENVIRONMENT.home
 ASSETS_ROOT  = ENVIRONMENT.assets_root
-WINDOW       = ENVIRONMENT.window
+WINDOW       = cast("pygame.Surface", ENVIRONMENT.window)  # boot(open_display = True) always opens one
 WINDOW_SIZE  = WINDOW.get_size()
 
 TESTS_DIR = bootstrap.TESTS_DIR
@@ -60,7 +62,7 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 @pytest.fixture(autouse = True)
-def _isolate_between_tests(monkeypatch: pytest.MonkeyPatch) -> None:
+def _isolate_between_tests(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Reset every recorder and stub knob, and give each test its own save directory."""
     patches.reset()
     stubs.reset()
@@ -73,6 +75,7 @@ def _isolate_between_tests(monkeypatch: pytest.MonkeyPatch) -> None:
     import SaveLoad
 
     monkeypatch.setattr(Helpers, "GAME_DATA_FOLDER", data_dir, raising = True)
+    # noinspection PyUnresolvedReferences
     monkeypatch.setattr(SaveLoad, "GAME_DATA_FOLDER", data_dir, raising = True)
 
     pygame.event.clear()
