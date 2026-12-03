@@ -8,3 +8,15 @@ __pycache__/
 .coverage
 .coverage.*
 htmlcov/
+
+# Local-only project files: game assets and data, build output, the SteamworksPy
+# wrapper sources, IDE settings and personal notes. Kept out of the repo.
+/.idea/
+/Assets/
+/GameData/
+/engine.dist/
+/steamworks_arch/
+/steamworks/*.py
+/steamworks/interfaces/
+/steam_appid.txt
+/BUGS_FOUND.md
