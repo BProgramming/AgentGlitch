@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pygame
 import pytest
 
@@ -67,9 +69,9 @@ class TestBuildEntity:
     @pytest.fixture
     def build(self, level, controller, sprite_master, image_master, enemy_audios,
               block_audios, message_audios):
-        def _build(token: str, i: int = 2, j: int = 3, **overrides):
+        def _build(token: str, i: int = 2, j: int = 3, **overrides) -> Any:   # Any: tests read subclass fields
             entry = OBJECT_DICT[token]
-            data  = dict(entry["data"])
+            data: dict[str, Any] = dict(entry["data"])
             data.update(overrides)
             return build_entity(entry["type"].upper(), data, token, level, controller,
                                 i, j, BLOCK_SIZE, OBJECT_DICT, sprite_master,
@@ -111,6 +113,7 @@ class TestBuildEntity:
         built = build_entity("BLOCK", {"coord_x": 0, "coord_y": 0}, "B", level,
                              controller, 0, 0, BLOCK_SIZE, OBJECT_DICT, sprite_master,
                              image_master, enemy_audios, block_audios, message_audios)
+        assert built is not None
         assert built.name.startswith("B (")
 
     def test_triggers_are_anchored_by_their_bottom_edge(self, build, level,
@@ -124,6 +127,7 @@ class TestBuildEntity:
         built = build_entity("TRIGGER", data, "T", level, controller, 5, 1, BLOCK_SIZE,
                              OBJECT_DICT, sprite_master, image_master, enemy_audios,
                              block_audios, message_audios)
+        assert built is not None
         assert built.rect.topleft == (1 * BLOCK_SIZE, (5 - 2) * BLOCK_SIZE)
         assert built.rect.size == (2 * BLOCK_SIZE, 3 * BLOCK_SIZE)
 
@@ -194,10 +198,12 @@ class TestBuildLevel:
     @pytest.fixture
     def built(self, level, controller, window, sprite_master, image_master,
               player_audios, enemy_audios, block_audios, message_audios):
-        layout  = load_levels("Levels")[LEVEL_NAME]
+        levels, objects = load_levels("Levels"), load_object_dicts("ReferenceDicts/GameObjects")
+        assert levels is not None and objects is not None
+        layout  = levels[LEVEL_NAME]
         loading = pygame.Surface((64, 64), pygame.SRCALPHA)
         result  = build_level(level, layout, sprite_master, image_master,
-                              load_object_dicts("ReferenceDicts/GameObjects")[LEVEL_NAME],
+                              objects[LEVEL_NAME],
                               player_audios, enemy_audios, block_audios, message_audios,
                               window, controller, None, BLOCK_SIZE, loading)
         keys = ("level_bounds", "player", "triggers", "blocks", "dynamic_blocks",
@@ -242,9 +248,8 @@ class TestBuildLevel:
 
     def test_falling_hazards_are_also_indexed_by_column(self, built) -> None:
         assert built["falling_hazards"]
-        for column, hazards in built["falling_hazards"].items():
-            for hazard in hazards:
-                assert all(isinstance(h, FallingHazard) for h in hazards)
+        for hazards in built["falling_hazards"].values():
+            assert all(isinstance(h, FallingHazard) for h in hazards)
 
     def test_enemies_and_objectives_are_collected(self, built) -> None:
         assert any(isinstance(e, NonPlayer) for e in built["enemies"])

@@ -220,7 +220,7 @@ def build_level(
                     # so nothing was ever stacked and every block in a wall acted as a ledge to land on.
                     is_stacked = False
                     if entity_type in ("BLOCK", "BREAKABLEBLOCK"): # noqa
-                        above = objects_dict.get(str(layout[i - 1][j])) if i > 0 and len(str(layout[i - 1][j])) > 0 else None
+                        above: dict | None = objects_dict.get(str(layout[i - 1][j])) if i > 0 and len(str(layout[i - 1][j])) > 0 else None
                         if above is not None and above.get("type") == "Block" and (above.get("data") or {}).get("is_blocking", True):
                             is_stacked = True
                     elif entity_type == "DOOR":

@@ -13,8 +13,8 @@ from Actor import MovementState
 from Block import BreakableBlock
 from Helpers import DifficultyScale, MovementDirection
 from Player import Player
-from SimpleVFX.SimpleVFX import AfterimageEffect
 from Trigger import SaveTrigger
+from support.stubs import AfterimageEffect   # the recording stand-in the bootstrap installs as SimpleVFX's
 
 
 # --------------------------------------------------------------------------- #

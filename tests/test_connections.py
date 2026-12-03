@@ -6,6 +6,8 @@ are about Agent Glitch's own error handling and payload shaping, not about the S
 
 from __future__ import annotations
 
+from typing import Any
+
 import os
 import pathlib
 
@@ -19,6 +21,13 @@ from support import stubs
 from support.patches import HandledError
 
 
+def _recorded(connection: DiscordConnection) -> stubs.Presence:
+    """The connection's presence: the recording stand-in the bootstrap installs as ``discordrp.Presence``."""
+    presence: Any = connection.presence
+    assert isinstance(presence, stubs.Presence)
+    return presence
+
+
 # --------------------------------------------------------------------------- #
 # Steamworks
 # --------------------------------------------------------------------------- #
@@ -29,7 +38,7 @@ class TestSteamworksConnection:
 
     def test_a_failed_stats_request_is_fatal(self,
                                              monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(stubs._UserStats, "RequestCurrentStats", lambda self: False)
+        monkeypatch.setattr(stubs._UserStats, "RequestCurrentStats", lambda _self: False)
         with pytest.raises(HandledError):
             SteamworksConnection()
 
@@ -82,8 +91,9 @@ class TestDiscordConnection:
     def test_setting_a_status_pushes_the_activity(self) -> None:
         connection = DiscordConnection()
         connection.set_status(details = "On a mission:", state = "Rooftops")
-        assert connection.presence.activities[-1]["details"] == "On a mission:"
-        assert connection.presence.activities[-1]["state"] == "Rooftops"
+        presence = _recorded(connection)
+        assert presence.activities[-1]["details"] == "On a mission:"
+        assert presence.activities[-1]["state"] == "Rooftops"
 
     def test_setting_a_status_reconnects_when_the_presence_was_dropped(self) -> None:
         connection = DiscordConnection()
@@ -105,7 +115,7 @@ class TestDiscordConnection:
 
     def test_closing_clears_and_closes_the_presence(self) -> None:
         connection = DiscordConnection()
-        presence   = connection.presence
+        presence   = _recorded(connection)
         connection.close()
         assert presence.cleared == 1
         assert presence.closed == 1
@@ -123,6 +133,7 @@ class TestDiscordConnection:
         def _boom() -> None:
             raise stubs.PresenceError("gone")
 
+        assert isinstance(connection.presence, stubs.Presence)
         monkeypatch.setattr(connection.presence, "clear", _boom)
         connection.close()
         assert connection.presence is None
@@ -135,7 +146,7 @@ class TestIpcSocketShim:
     def test_no_runtime_dir_means_nothing_to_do(self,
                                                monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("XDG_RUNTIME_DIR", raising = False)
-        assert DiscordConnection._ensure_ipc_socket() is None
+        DiscordConnection._ensure_ipc_socket()      # returns without creating anything
 
     def test_a_runtime_dir_without_a_flatpak_socket_is_left_alone(
             self, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:

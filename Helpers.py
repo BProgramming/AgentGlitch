@@ -190,7 +190,7 @@ def validate_file_list(
         directory: str,
         files:     list[str],
         ext:       str | None = None,
-) -> list[str]:
+) -> list[Path]:
     """Return resolved paths for files that exist in a directory and match an optional extension."""
     out = []
 
@@ -369,7 +369,7 @@ def load_sprite_sheets(
             path = ASSETS_FOLDER / dir1 / dir2
 
         all_sprites = {}
-        for image in [f for f in path.iterdir() if (path / f).is_file()]:
+        for image in [f for f in path.iterdir() if f.is_file()]:
             sprite_sheet = pygame.image.load(path / image).convert_alpha()
             if retro:
                 sprite_sheet = image_to_retro(sprite_sheet)
@@ -855,7 +855,7 @@ class PathPoint:
 
 
 def load_path(
-        path_in:    list[str] | tuple[str] | None,
+        path_in:    list[str] | tuple[str, ...] | None,
         i:          float,
         j:          float,
         block_size: float,

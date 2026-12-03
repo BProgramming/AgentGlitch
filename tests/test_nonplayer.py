@@ -38,6 +38,13 @@ def patroller(level, controller, player, sprite_master, enemy_audios) -> NonPlay
     return enemy
 
 
+
+
+def _patrol(npc: NonPlayer) -> list[PathPoint]:
+    """The NPC's patrol path, asserting it has one."""
+    assert npc.patrol_path is not None
+    return npc.patrol_path
+
 # --------------------------------------------------------------------------- #
 # construction
 # --------------------------------------------------------------------------- #
@@ -68,7 +75,7 @@ class TestConstruction:
                                                            level) -> None:
         # Paths are authored on tile corners; the NPC stands centred with its feet down.
         offset_x = (level.block_size - patroller.rect.width) // 2
-        assert patroller.patrol_path[0].x == 4 * level.block_size + offset_x
+        assert _patrol(patroller)[0].x == 4 * level.block_size + offset_x
 
     def test_the_starting_waypoint_is_the_nearest_one(self, level, controller, player,
                                                       sprite_master,
@@ -114,7 +121,8 @@ class TestConstruction:
 # perception
 # --------------------------------------------------------------------------- #
 class TestSpotPlayer:
-    def _face_the_player(self, guard: NonPlayer) -> None:
+    @staticmethod
+    def _face_the_player(guard: NonPlayer) -> None:
         guard.facing = guard.direction = MovementDirection.LEFT
 
     def test_sees_a_player_in_front_and_in_range(self, guard: NonPlayer) -> None:
@@ -200,7 +208,7 @@ class TestPatrolIndex:
         assert patroller.patrol_path_index == 1
 
     def test_reverses_at_the_far_end(self, patroller: NonPlayer) -> None:
-        patroller.patrol_path_index = len(patroller.patrol_path) - 2
+        patroller.patrol_path_index = len(_patrol(patroller)) - 2
         patroller.__increment_patrol_index__()
         assert patroller.patrol_path_index == -1
 
@@ -210,7 +218,7 @@ class TestPatrolIndex:
         assert patroller.patrol_path_index == -2
 
     def test_wraps_round_at_the_near_end(self, patroller: NonPlayer) -> None:
-        patroller.patrol_path_index = -len(patroller.patrol_path) + 1
+        patroller.patrol_path_index = -len(_patrol(patroller)) + 1
         patroller.__increment_patrol_index__()
         assert patroller.patrol_path_index == 0
 
@@ -367,9 +375,9 @@ class TestPatrolStateMachine:
 
     def test_reaching_a_wait_waypoint_starts_the_wait(self, patroller: NonPlayer) -> None:
         patroller.is_hostile = False
-        patroller.patrol_path[0].wait = True
+        _patrol(patroller)[0].wait = True
         patroller.patrol_path_index   = 0
-        patroller.rect.x = int(patroller.patrol_path[0].x)
+        patroller.rect.x = int(_patrol(patroller)[0].x)
         patroller.patrol(0.016)
         assert patroller.alert_state is NPCAlertState.WAIT
         assert patroller.cooldowns["wait"] == NonPlayer.PATH_WAIT_TIME
@@ -378,7 +386,7 @@ class TestPatrolStateMachine:
                                                           patroller: NonPlayer) -> None:
         patroller.is_hostile = False
         patroller.patrol_path_index = 0
-        patroller.rect.x = int(patroller.patrol_path[0].x)
+        patroller.rect.x = int(_patrol(patroller)[0].x)
         patroller.patrol(0.016)
         assert patroller.patrol_path_index == 1
 

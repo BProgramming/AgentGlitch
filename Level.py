@@ -101,6 +101,7 @@ class Level:
         self.target_time                  = (0 if meta_dict[name].get("target_time") is None else meta_dict[name]["target_time"])
         self.default_objective            = (None if meta_dict[name].get("default_objective") is None else meta_dict[name]["default_objective"])
         self.objectives_collected         = []
+        self.triggers_fired               = []    # fired triggers removed from the level, kept so saves record them
         self.objectives_available         = len(self.objectives)
         self.enemies_available            = len(self.enemies)
         self.boss_hp_pct                  = None
@@ -122,7 +123,7 @@ class Level:
 
     def award_achievements(
             self:       Level,
-            steamworks: STEAMWORKS,
+            steamworks: STEAMWORKS | None,
     ) -> bool:
         """Evaluate and unlock any earned achievements, returning whether any were granted."""
         unlocked_achievements = []
@@ -247,6 +248,7 @@ class Level:
     ) -> None:
         """Remove all queued entities from their lists and clear the purge queues."""
         if bool(self.purge_queue["triggers"]):
+            self.triggers_fired += [ent for ent in self.purge_queue["triggers"] if ent.has_fired and ent not in self.triggers_fired]
             self.triggers = [ent for ent in self.triggers if ent not in self.purge_queue["triggers"]]
             self.purge_queue["triggers"].clear()
         if bool(self.purge_queue["hazards"]):
@@ -275,6 +277,14 @@ class Level:
             self.purge_queue["objectives"].clear()
         return None
 
+    @property
+    def view_jitter(
+            self: Level,
+    ) -> tuple[int, int]:
+        """How far the particle effects are nudging the whole picture this frame (e.g. film gate weave)."""
+        return (sum(effect.jitter_offset[0] for effect in self.particle_effects),
+                sum(effect.jitter_offset[1] for effect in self.particle_effects))
+
     # NOTE: weather with lots of particles + lots of enemies + bullets will decrease the frame rate
     def gen_particle_effect(
             self: Level,
@@ -286,9 +296,9 @@ class Level:
             return None
         else:
             if name == "RAIN":
-                return Rain(self)
+                return Rain(self, win)
             elif name == "SNOW":
-                return Snow(self)
+                return Snow(self, win)
             elif "FILM" in name or "GRAIN" in name:
                 return FilmGrain(self, win)
             else:
@@ -329,7 +339,13 @@ class Level:
             offset_y: float,
     ) -> list:
         """Return the slice of static blocks visible within 1.5 screens of the camera."""
-        return [row[int(offset_x // self.block_size):int((offset_x + (1.5 * win.get_width())) // self.block_size)] for row in self.static_blocks[int(offset_y // self.block_size):int((offset_y + (1.5 * win.get_height())) // self.block_size)]]
+        # Clamp the starts at 0: an offset just past the top or left edge (the film gate weave nudges it by a pixel)
+        # would otherwise give a negative index, which Python reads as counting from the end, emptying the slice.
+        first_col = max(int(offset_x // self.block_size), 0)
+        first_row = max(int(offset_y // self.block_size), 0)
+        last_col  = max(int((offset_x + (1.5 * win.get_width())) // self.block_size), 0)
+        last_row  = max(int((offset_y + (1.5 * win.get_height())) // self.block_size), 0)
+        return [row[first_col:last_col] for row in self.static_blocks[first_row:last_row]]
 
     def draw(
             self:          Level,

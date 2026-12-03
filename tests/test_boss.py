@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from Actor import MovementState
@@ -36,7 +38,7 @@ class TestConstruction:
         boss = Boss(level, controller, 0, 0, sprite_master, enemy_audios, 1.0,
                     level.block_size, sprite = "TestAgent",
                     music = "track_one.mp3 track_two.mp3")
-        assert len(boss.music) == 2
+        assert boss.music is not None and len(boss.music) == 2
 
     def test_no_music_configured_leaves_it_unset(self, boss: Boss) -> None:
         assert boss.music is None
@@ -101,7 +103,7 @@ class TestHealthBar:
 class TestMusic:
     def test_arriving_on_screen_queues_the_boss_track(self, boss: Boss, level,
                                                       controller) -> None:
-        boss.music = ["track_one.mp3"]
+        boss.music = [Path("track_one.mp3")]
         boss.is_on_screen = True
         boss.__queue_music__()
         assert boss.music_is_playing is True

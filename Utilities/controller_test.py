@@ -52,12 +52,12 @@ def test_gamepad():
         inputs_right = ["Right thumbstick up", "Right thumbstick down", "Right thumbstick right", "Right thumbstick left", "Button A", "Button B", "Button X", "Button Y", "Right trigger", "Right bumper"]
 
         # Filter out noise, since some controllers always give a tiny joystick value even if you aren't using it.
-        JOYSTICK_TOLERANCE = 0.1
+        joystick_tolerance = 0.1
 
         # Test each of the specified inputs.
-        for input in inputs_left + inputs_right:
+        for input_name in inputs_left + inputs_right:
             # Log the input.
-            log.log("Input= " + input)
+            log.log("Input= " + input_name)
             logged = False
             while not logged:
                 for event in pygame.event.get():
@@ -65,7 +65,7 @@ def test_gamepad():
                         log.export()
                         pygame.quit()
                         exit()
-                    elif event.type == pygame.JOYAXISMOTION and abs(gamepad.get_axis(event.axis)) > JOYSTICK_TOLERANCE:
+                    elif event.type == pygame.JOYAXISMOTION and abs(gamepad.get_axis(event.axis)) > joystick_tolerance:
                         log.log("\tAxis= " + str(event.axis) + ", value= " + str(gamepad.get_axis(event.axis)))
                         logged = True
                     elif event.type == pygame.JOYHATMOTION:
@@ -94,18 +94,25 @@ def test_gamepad():
 # Run the function.
 #test_gamepad()
 
-import pygame._sdl2.controller as pg_sdl2_controller
-pygame.init()
-pg_sdl2_controller.init()
-gamepad = pg_sdl2_controller.Controller(0)
-print(f'{gamepad.name} controller detected, mapping:\n{gamepad.get_mapping()}')
+def print_mappings():
+    """Print the SDL mapping of the first controller, and again whenever one is connected, until quit."""
+    import pygame._sdl2.controller as pg_sdl2_controller
+    pygame.init()
+    pg_sdl2_controller.init()
+    gamepad = pg_sdl2_controller.Controller(0)
+    print(f'{gamepad.name} controller detected, mapping:\n{gamepad.get_mapping()}')
 
-loop = True
-while loop:
-    for event in pygame.event.get():
-        if event.type == pygame.JOYDEVICEADDED:
-            gamepad = pg_sdl2_controller.Controller(0)
-            print(f'{gamepad.name} controller detected, mapping:\n{gamepad.get_mapping()}')
+    running = True
+    while running:
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                running = False
+            elif event.type == pygame.JOYDEVICEADDED:
+                gamepad = pg_sdl2_controller.Controller(0)
+                print(f'{gamepad.name} controller detected, mapping:\n{gamepad.get_mapping()}')
 
-pg_sdl2_controller.quit()
-pygame.quit()
+    pg_sdl2_controller.quit()
+    pygame.quit()
+
+
+print_mappings()

@@ -36,7 +36,7 @@ class Entity(pygame.sprite.Sprite):
 
         self.sprite:        pygame.Surface | None = pygame.Surface((width, height), pygame.SRCALPHA)
         self.mask:          pygame.Mask | None    = pygame.mask.from_surface(self.sprite) if self.sprite else None
-        self.rect:          pygame.Rect | None    = pygame.Rect(x, y, width, height)
+        self.rect:          pygame.Rect           = pygame.Rect(x, y, width, height)
         self.width:         float                 = width
         self.height:        float                 = height
 

@@ -38,10 +38,7 @@ class Projectile(Entity):
         self.speed       = (0.75 * speed * (stock_size / sprite.get_width())) + (0.25 * speed * difficulty * (stock_size / sprite.get_width())) if sprite else 0
         self.max_dist    = max_dist
         self.difficulty  = difficulty
-        if target is None:
-            self.target = (x * 2, y * 2)
-        else:
-            self.target = target
+        self.target: tuple[float, float] = (x * 2, y * 2) if target is None else target
         self.clamp_target()
         self.sprite        = sprite
         self.angle         = math.degrees(math.atan2(self.target[1] - self.rect.centery, self.target[0] - self.rect.centerx)) if self.rect else 0

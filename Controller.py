@@ -27,6 +27,7 @@ from SaveLoad import (
 from SteamworksConnection import SteamworksConnection
 
 if TYPE_CHECKING:
+    from pathlib import Path
     from Level import Level
 
 
@@ -332,7 +333,7 @@ class Controller:
 
     def queue_track_list(
             self:  Controller,
-            music: list[str] | None = None,
+            music: list[Path] | list[str] | None = None,
     ) -> None:
         """Queue or load the next music track list (level music by default)."""
         if self.level:

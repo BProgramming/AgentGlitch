@@ -41,7 +41,7 @@ def recolour(im):
     marker = [(255, 0, 0, 255), (0, 255, 0, 255), (0, 0, 255, 255), (255, 255, 255, 255)]
     data = []
     width, height = im.size
-    colours = [[0, (0, 0, 0, 255)], [1152, (60, 56, 101, 255)], [2208, (219, 129, 68, 255)], [3647, (60, 56, 101, 255)], [3648, (121, 197, 142, 255)], [3650, (121, 197, 142, 255)], [3651, (115, 166, 129, 255)], [3652, (115, 166, 129, 255)], [3653, (121, 197, 142, 255)], [3655, (121, 197, 142, 255)], [3656, (215, 219, 224, 255)], [height, (0, 0, 0, 255)]] #(81, 206, 174, 255)
+    colours: list[tuple[int, tuple[int, int, int, int]]] = [(0, (0, 0, 0, 255)), (1152, (60, 56, 101, 255)), (2208, (219, 129, 68, 255)), (3647, (60, 56, 101, 255)), (3648, (121, 197, 142, 255)), (3650, (121, 197, 142, 255)), (3651, (115, 166, 129, 255)), (3652, (115, 166, 129, 255)), (3653, (121, 197, 142, 255)), (3655, (121, 197, 142, 255)), (3656, (215, 219, 224, 255)), (height, (0, 0, 0, 255))] #(81, 206, 174, 255)
     i = 0
     for y in range(height):
         if i < len(colours) - 1 and y >= colours[i + 1][0]:
@@ -106,7 +106,7 @@ def run_conversion(path, base, target):
 #run_conversion('/Assets/Sprites/UnarmedAgent1', 'black', 'white')
 
 def convert_all(base):
-    dir = "C:\\Users\\brent\\PycharmProjects\\AgentGlitch\\Assets\\Sprites\\"
+    folder = "C:\\Users\\brent\\PycharmProjects\\AgentGlitch\\Assets\\Sprites\\"
     for i in range(8):
         if i in (0, 1):
             target = 'white'
@@ -119,37 +119,37 @@ def convert_all(base):
         else:
             target = 'white'
         try:
-            run_conversion(f'{dir}Player{i}', base, target)
-        except:
+            run_conversion(f'{folder}Player{i}', base, target)
+        except OSError:     # that sprite set doesn't exist (or holds a non-image)
             pass
         try:
-            run_conversion(f'{dir}RetroPlayer{i}', base, target)
-        except:
+            run_conversion(f'{folder}RetroPlayer{i}', base, target)
+        except OSError:     # that sprite set doesn't exist (or holds a non-image)
             pass
         try:
-            run_conversion(f'{dir}JanitorPlayer{i}', base, target)
-        except:
+            run_conversion(f'{folder}JanitorPlayer{i}', base, target)
+        except OSError:     # that sprite set doesn't exist (or holds a non-image)
             pass
         try:
-            run_conversion(f'{dir}PrisonPlayer{i}', base, target)
-        except:
+            run_conversion(f'{folder}PrisonPlayer{i}', base, target)
+        except OSError:     # that sprite set doesn't exist (or holds a non-image)
             pass
         try:
-            run_conversion(f'{dir}ArmedAgent{i}', base, target)
-        except:
+            run_conversion(f'{folder}ArmedAgent{i}', base, target)
+        except OSError:     # that sprite set doesn't exist (or holds a non-image)
             pass
         try:
-            run_conversion(f'{dir}UnarmedAgent{i}', base, target)
-        except:
+            run_conversion(f'{folder}UnarmedAgent{i}', base, target)
+        except OSError:     # that sprite set doesn't exist (or holds a non-image)
             pass
         try:
-            run_conversion(f'{dir}GoodAgent{i}', base, target)
-        except:
+            run_conversion(f'{folder}GoodAgent{i}', base, target)
+        except OSError:     # that sprite set doesn't exist (or holds a non-image)
             pass
 
 convert_all('white')
 
-def recolour(path):
+def recolour_folder(path):
     for file in Path(path).iterdir():
         filepath = Path(path) / file
         im = Image.open(filepath)
@@ -169,4 +169,4 @@ def recolour(path):
         new.save(filepath)
 
 #for i in range(8):
-#    recolour(f'C:\\Users\\brent\\PycharmProjects\\AgentGlitch\\Assets\\Sprites\\GoodAgent{i}')
+#    recolour_folder(f'C:\\Users\\brent\\PycharmProjects\\AgentGlitch\\Assets\\Sprites\\GoodAgent{i}')

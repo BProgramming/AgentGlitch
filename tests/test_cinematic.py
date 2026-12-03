@@ -7,6 +7,8 @@ around a play (mixer pause, delete-after-play), with the inner loop stubbed out.
 
 from __future__ import annotations
 
+from typing import Any
+
 import cv2
 import pygame
 import pytest
@@ -89,7 +91,7 @@ class TestPlayerBlit:
                                                                  sprite_master) -> None:
         sprites = load_sprite_sheets("Sprites", "Player1", sprite_master,
                                      direction = True)
-        blit = {"animation": "idle", "facing": "right", "frame": 1, "coord": [-40, -40]}
+        blit: dict[str, Any] = {"animation": "idle", "facing": "right", "frame": 1, "coord": [-40, -40]}
         CinematicsManager(dict(SLIDE, player_blit = [blit]), controller,
                           player_sprites = sprites)
         # The coordinate list is rewritten in place with the resolved position.
@@ -212,7 +214,7 @@ class _SleepTimeout(Exception):
 
 
 @pytest.fixture
-def fast_sleep(monkeypatch: pytest.MonkeyPatch):
+def fast_sleep(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Replace ``time.sleep`` inside Cinematic with a counter that can time out.
 
     Playback is a render loop paced by ``time.sleep(0.01)``; without this a single
@@ -221,7 +223,7 @@ def fast_sleep(monkeypatch: pytest.MonkeyPatch):
     """
     import time as time_module
 
-    state = {"calls": 0, "limit": 100_000, "on_sleep": None}
+    state: dict[str, Any] = {"calls": 0, "limit": 100_000, "on_sleep": None}
 
     def _sleep(_seconds: float) -> None:
         state["calls"] += 1
@@ -236,7 +238,8 @@ def fast_sleep(monkeypatch: pytest.MonkeyPatch):
 
 @pytest.mark.slow
 class TestSlidePlayback:
-    def _slide(self, width: int = 320, height: int = 180) -> pygame.Surface:
+    @staticmethod
+    def _slide(width: int = 320, height: int = 180) -> pygame.Surface:
         surface = pygame.Surface((width, height), pygame.SRCALPHA)
         surface.fill((180, 180, 180, 255))
         return surface
@@ -419,6 +422,7 @@ class TestVideoPlayback:
         capture = cv2.VideoCapture("clip.mp4")
         Cinematic.__play_video__(capture, controller, window,
                                  should_fade_in = False, should_fade_out = False)
+        # noinspection PyUnresolvedReferences
         assert capture._released == 1
 
     def test_a_closed_capture_is_an_error(self, controller, window) -> None:

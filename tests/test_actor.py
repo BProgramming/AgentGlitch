@@ -13,6 +13,8 @@ import pygame
 import pytest
 
 from Actor import Actor, MovementState
+from Block import MovingBlock
+from Helpers import PathPoint
 from Entity import Entity
 from Helpers import DifficultyScale, MovementDirection
 from Projectile import Projectile
@@ -654,6 +656,7 @@ class TestShootAtTarget:
         # Aim is taken as (target_x, own centery): actors shoot straight along the floor.
         actor.shoot_at_target((actor.rect.centerx + 300, actor.rect.centery + 300))
         projectile = actor.active_projectiles[0]
+        assert projectile.target is not None
         assert projectile.target[1] == pytest.approx(actor.rect.centery, abs = 1)
 
     def test_a_second_shot_is_refused_while_on_cooldown(self, actor: Actor) -> None:
@@ -860,9 +863,12 @@ class TestUpdateSprite:
         assert actor.is_final_anim_frame is True
 
     def test_a_resized_actor_gets_a_scaled_sprite(self, actor: Actor) -> None:
-        base = actor.update_sprite() and None or actor.sprite.get_width()
+        actor.update_sprite()
+        assert actor.sprite is not None
+        base = actor.sprite.get_width()
         actor.size = 2.0
         actor.update_sprite()
+        assert actor.sprite is not None
         assert actor.sprite.get_width() > base
 
     def test_the_facing_direction_selects_the_sheet(self, actor: Actor) -> None:
@@ -874,6 +880,7 @@ class TestUpdateSprite:
         actor.size = 2.0
         actor.update_sprite()
         actor.update_geo()
+        assert actor.sprite is not None and actor.mask is not None
         assert actor.rect.size == actor.sprite.get_size()
         assert actor.mask.get_size() == actor.sprite.get_size()
 
@@ -971,6 +978,288 @@ class TestWallClimbing:
                                                                      level) -> None:
         player.rect.bottom, player.rect.x = floor[3].rect.top, 3 * level.block_size
         assert self._climb(player, release_frames = 20) > 4 * level.block_size
+
+
+class TestWallContact:
+    """Clinging needs the lower half of the body against a wall, judged by rects rather than sprite masks."""
+
+    @staticmethod
+    def _cling_to(player, block, side = "left") -> None:
+        player.abilities["can_wall_jump"] = True
+        inset = player.rect.width // 5
+        if side == "left":                               # player on the block's left, holding right
+            player.rect.right = block.rect.left + inset
+            player.direction  = MovementDirection.RIGHT
+        else:
+            player.rect.left = block.rect.right - inset
+            player.direction = MovementDirection.LEFT
+        player.rect.top, player.y_vel, player.jump_count = block.rect.top, 0.0, 1
+
+    def test_only_the_lower_half_of_the_body_counts(self, player, make_block) -> None:
+        block = make_block(col = 5, row = 2)
+        self._cling_to(player, block)
+        assert player.touching_wall(player.rect, MovementDirection.RIGHT)
+        player.rect.top = block.rect.bottom - player.rect.height // 2 + 1     # only the head beside it
+        assert not player.touching_wall(player.rect, MovementDirection.RIGHT)
+        assert not player.touching_wall(player.rect.move(0, -40), MovementDirection.LEFT)  # wrong side
+
+    def test_sliding_off_the_end_of_a_wall_lets_go_as_the_lower_half_clears_it(self, player, make_block) -> None:
+        block = make_block(col = 5, row = 2)
+        self._cling_to(player, block)
+        released_at = None
+        for _ in range(FPS * 2):
+            player.move_right()
+            player.loop(1 / FPS)
+            if player.is_wall_jumping and released_at is None:
+                continue
+            if released_at is None:
+                released_at = player.rect.centery - block.rect.bottom
+                break
+        assert released_at is not None
+        assert 0 <= released_at <= 4                     # used to hang on until fully below the block (+33)
+
+    def test_a_wall_that_drifts_a_few_pixels_away_is_held_for_the_grace(self, player, make_block) -> None:
+        block = make_block(col = 5, row = 2)
+        self._cling_to(player, block)
+        player.is_wall_jumping, player.wall_side = True, MovementDirection.RIGHT
+        player.cooldowns["wall_contact"] = Actor.WALL_CONTACT_GRACE
+        # Clear of the block's rect (an overlapping actor is snapped back against it) and out of reach, but near.
+        player.rect.right = block.rect.left - 2
+        gap = block.rect.left - (player.rect.right - player.rect.width // 5)
+        assert Actor.WALL_CONTACT_REACH < gap <= Actor.WALL_CONTACT_NEAR
+        player.get_collisions()
+        assert player.is_wall_jumping
+        player.cooldowns["wall_contact"] = 0.0           # grace used up
+        player.get_collisions()
+        assert player.is_wall_jumping is False
+
+    def test_a_wall_that_is_gone_is_let_go_of_at_once(self, player, make_block) -> None:
+        block = make_block(col = 5, row = 2)
+        self._cling_to(player, block)
+        player.is_wall_jumping, player.wall_side = True, MovementDirection.RIGHT
+        player.cooldowns["wall_contact"] = Actor.WALL_CONTACT_GRACE
+        player.rect.x -= Actor.WALL_CONTACT_NEAR + 4
+        player.get_collisions()
+        assert player.is_wall_jumping is False
+
+    def test_clinging_to_a_moving_block_does_not_depend_on_the_sprite_mask(
+            self, player, level, controller, image_master, block_audios, monkeypatch) -> None:
+        # The cling frames' pixels can miss the overlap that the collision code allows, so the mask test failed,
+        # the player dropped to FALL, the fall sprite collided again, and the state flickered (moving blocks only:
+        # beside a static wall a grid check hid it).
+        here = PathPoint(4 * level.block_size, 2 * level.block_size)
+        block = MovingBlock(level, controller, here.x, here.y, level.block_size, 3 * level.block_size,
+                            image_master, block_audios, False, speed = 200, path = [here])
+        level.blocks.append(block)
+        level.dynamic_blocks.append(block)
+        self._cling_to(player, block)
+        player.is_wall_jumping, player.wall_side = True, MovementDirection.RIGHT
+        monkeypatch.setattr(pygame.sprite, "collide_mask", lambda a, b: None)
+        for _ in range(20):
+            player.move_right()
+            player.loop(1 / FPS)
+            assert player.is_wall_jumping
+
+
+def _squish_frame(player, time: float = Actor.SQUISH_TIME) -> tuple[dict, pygame.Surface, tuple[int, int]]:
+    """The player's squish record and its drawn frame (image, position) `time` seconds into the crunch."""
+    squish = player.squish
+    assert squish is not None
+    squish["time"] = time
+    frame = player.squished_sprite()
+    assert frame is not None
+    image, position = frame
+    return squish, image, position
+
+
+class TestSquish:
+    """A moving block that leaves the player buried in a solid kills them, after a short nudge out is tried."""
+
+    @pytest.fixture
+    def make_mover(self, level, controller, image_master, block_audios):
+        def _make(start: tuple[int, int], end: tuple[int, int]) -> MovingBlock:
+            block = MovingBlock(level, controller, start[0], start[1], level.block_size, level.block_size,
+                                image_master, block_audios, False, speed = 200,
+                                path = [PathPoint(*start), PathPoint(*end)])
+            block.patrol_path_index = 1
+            level.blocks.append(block)
+            level.dynamic_blocks.append(block)
+            return block
+        return _make
+
+    @staticmethod
+    def _run(player, mover, seconds: float, hold = None) -> None:
+        for _ in range(int(FPS * seconds)):
+            if hold:
+                hold()
+            player.loop(1 / FPS)
+            mover.patrol(1 / FPS)
+            mover.loop(1 / FPS)
+            if player.hp <= 0:
+                break
+
+    @staticmethod
+    def _pinned_against_wall(player, make_block, make_mover, level, gap: int):
+        """The player clings to a block moving right, towards a wall that it stops `gap` px short of."""
+        wall  = make_block(col = 6, row = 2)
+        size  = level.block_size
+        mover = make_mover((wall.rect.left - size - gap - 40, 2 * size), (wall.rect.left - size - gap, 2 * size))
+        player.abilities["can_wall_jump"] = True
+        player.rect.left, player.rect.top = mover.rect.right - player.rect.width // 5, mover.rect.top
+        player.direction = player.facing = MovementDirection.LEFT
+        player.y_vel, player.jump_count = 0.0, 1
+        return wall, mover
+
+    def test_a_block_pushing_the_player_into_a_wall_squishes_them(self, player, make_block, make_mover,
+                                                                  level) -> None:
+        wall, mover = self._pinned_against_wall(player, make_block, make_mover, level, gap = 5)
+        self._run(player, mover, 1.0, hold = player.move_left)
+        assert player.hp <= 0
+        assert player.rect.right - player.rect.width // 5 - wall.rect.left <= Actor.SQUISH_TOLERANCE + 2  # not shoved through
+
+    def test_a_gap_wider_than_the_body_is_safe(self, player, make_block, make_mover, level) -> None:
+        wall, mover = self._pinned_against_wall(player, make_block, make_mover, level, gap = 60)
+        self._run(player, mover, 1.0, hold = player.move_left)
+        assert player.hp > 0
+
+    def test_a_lift_carrying_the_player_into_a_ceiling_squishes_them(self, player, make_block, make_mover,
+                                                                     level) -> None:
+        make_block(col = 4, row = 1)
+        size  = level.block_size
+        mover = make_mover((4 * size, 5 * size), (4 * size, 2 * size))
+        player.rect.bottom, player.rect.centerx = mover.rect.top, mover.rect.centerx
+        self._run(player, mover, 2.5)
+        assert player.hp <= 0
+
+    def test_a_shallow_crush_from_the_side_is_nudged_down(self, player, make_block, make_mover, level) -> None:
+        wall  = make_block(col = 6, row = 1)
+        size  = level.block_size
+        mover = make_mover((wall.rect.left - size + 10, 2 * size), (wall.rect.left, 2 * size))
+        mover.x_vel = 200.0                              # pushing right, into the wall above
+        player.rect.left = mover.rect.right - player.rect.width // 5
+        player.rect.top  = wall.rect.bottom - 8          # body 8 px up into the wall's underside
+        player.get_collisions()
+        assert player.hp > 0
+        assert player.rect.top == wall.rect.bottom       # nudged straight down, just clear
+
+    def test_a_shallow_crush_from_below_is_nudged_sideways(self, player, make_block, make_mover, level) -> None:
+        ceiling = make_block(col = 4, row = 1)
+        size    = level.block_size
+        mover   = make_mover((5 * size, 2 * size), (5 * size, 0))
+        mover.y_vel = -200.0                             # rising into the ceiling's corner
+        player.rect.bottom = mover.rect.top                                       # level with the ceiling
+        player.rect.left   = ceiling.rect.right - player.rect.width // 5 - 6      # body 6 px under the ceiling
+        player.facing      = MovementDirection.RIGHT
+        player.get_collisions()
+        assert player.hp > 0
+        assert player.rect.left + player.rect.width // 5 == ceiling.rect.right   # nudged right, just clear
+
+    @pytest.mark.parametrize("push, facing, first", [
+        ((200.0, 0.0), MovementDirection.RIGHT, (0, 1)),     # pushed sideways: down first
+        ((0.0, -200.0), MovementDirection.RIGHT, (1, 0)),    # carried up: the facing direction first
+        ((0.0, -200.0), MovementDirection.LEFT, (-1, 0)),
+    ])
+    def test_nudges_prefer_down_then_the_facing_direction(self, player, make_block, make_mover, level, monkeypatch,
+                                                          push, facing, first) -> None:
+        mover = make_mover((0, 0), (0, 0))
+        mover.x_vel, mover.y_vel = push
+        player.rect.topleft = (mover.rect.right - player.rect.width // 5, 0)
+        player.facing       = facing
+        tried = []
+        def fake_crush(rect, *_args, **_kwargs):
+            if rect.topleft == player.rect.topleft:
+                return pygame.Rect(0, 0, 10, 10)        # crushed where it stands
+            tried.append((rect.x - player.rect.x, rect.y - player.rect.y))
+            return None                                  # any nudge frees it
+        # noinspection PyUnresolvedReferences
+        monkeypatch.setattr(player, "__crush__", fake_crush)
+        player.__resolve_squish__(player.rect.copy())
+        assert tried[0] == first
+
+    def test_a_squished_player_freezes_and_respawns_sooner(self, player, make_block, make_mover, level) -> None:
+        wall, mover = self._pinned_against_wall(player, make_block, make_mover, level, gap = 5)
+        self._run(player, mover, 1.0, hold = player.move_left)
+        assert player.squish is not None and player.squish["axis"] == "x"
+        assert player.cooldowns["dead"] == pytest.approx(Actor.SQUISH_DEATH_TIME, abs = 1 / FPS)
+        where, state = player.rect.topleft, player.state
+        for _ in range(FPS // 4):                        # no falling, no death animation
+            player.loop(1 / FPS)
+        assert player.rect.topleft == where and player.state == state
+        assert player.squish is not None and player.squish["time"] == pytest.approx(0.25, abs = 2 / FPS)
+
+    def test_carried_into_a_wall_flattens_onto_the_carrying_block(self, player, make_block, make_mover,
+                                                                  level) -> None:
+        wall, mover = self._pinned_against_wall(player, make_block, make_mover, level, gap = 5)
+        self._run(player, mover, 1.0, hold = player.move_left)
+        squish, start, _ = _squish_frame(player, 0.0)
+        sprite = squish["sprite"]
+        assert start.get_size() == sprite.get_size()     # starts at full size and flattens from there
+        squish, image, (x, y) = _squish_frame(player)
+        assert image.get_width() == round(sprite.get_width() * Actor.SQUISH_SCALE)
+        assert image.get_height() == round(sprite.get_height() * Actor.SQUISH_BULGE_THIN)
+        assert squish["anchor"] is mover                 # clinging to the block that carried them into the wall
+        assert x + image.get_bounding_rect().left == pytest.approx(mover.rect.right, abs = 2)
+        # Stretched evenly up and down from the middle of the body, not upward from the feet.
+        rect, seen, grown = squish["rect"], sprite.get_bounding_rect(), image.get_bounding_rect()
+        assert y + grown.centery == pytest.approx(rect.y + seen.centery, abs = 2)
+
+    def test_clinging_to_a_wall_flattens_into_the_wall(self, player, make_block, make_mover, level) -> None:
+        wall  = make_block(col = 6, row = 2)
+        size  = level.block_size
+        player.abilities["can_wall_jump"] = True
+        player.rect.right, player.rect.top = wall.rect.left + player.rect.width // 5, wall.rect.top
+        player.direction = player.facing = MovementDirection.RIGHT
+        player.is_wall_jumping, player.wall_side, player.y_vel = True, MovementDirection.RIGHT, 0.0
+        body_left = player.rect.left + player.rect.width // 5
+        mover = make_mover((body_left - size - 20, 2 * size), (wall.rect.left - size - 5, 2 * size))
+        self._run(player, mover, 1.0, hold = player.move_right)
+        squish, image, (x, _) = _squish_frame(player)
+        assert squish["anchor"] is wall
+        assert x + image.get_bounding_rect().right == pytest.approx(wall.rect.left, abs = 2)
+
+    def test_something_landing_on_the_head_flattens_them_into_the_floor(self, player, floor, make_mover,
+                                                                       level) -> None:
+        size  = level.block_size
+        ground = floor[2]
+        player.rect.bottom, player.rect.centerx, player.y_vel = ground.rect.top, ground.rect.centerx, 0.0
+        mover = make_mover((ground.rect.x, ground.rect.top - 3 * size), (ground.rect.x, ground.rect.top - size))
+        self._run(player, mover, 2.5)
+        squish, image, (x, y) = _squish_frame(player)
+        assert squish["axis"] == "y" and squish["anchor"] is ground
+        assert y + image.get_bounding_rect().bottom == pytest.approx(ground.rect.top, abs = 2)   # not up into the block
+        sprite, rect = squish["sprite"], squish["rect"]
+        assert image.get_width() == round(sprite.get_width() * Actor.SQUISH_BULGE_FLAT)
+        # Spread evenly left and right from the middle of the body.
+        assert x + image.get_bounding_rect().centerx == pytest.approx(rect.x + sprite.get_bounding_rect().centerx, abs = 2)
+
+    def test_pushed_up_into_a_ceiling_flattens_onto_the_lift_and_rides_it(self, player, make_block, make_mover,
+                                                                          level) -> None:
+        make_block(col = 4, row = 1)                     # the ceiling
+        size    = level.block_size
+        mover   = make_mover((4 * size, 5 * size), (4 * size, 2 * size))
+        player.rect.bottom, player.rect.centerx = mover.rect.top, mover.rect.centerx
+        self._run(player, mover, 2.5)
+        squish, image, (_, y) = _squish_frame(player)
+        assert squish["axis"] == "y"
+        assert image.get_height() == round(squish["sprite"].get_height() * Actor.SQUISH_SCALE)
+        assert squish["anchor"] is mover
+        assert y + image.get_bounding_rect().bottom == pytest.approx(mover.rect.top, abs = 2)
+        mover.rect.y -= 10                               # the lift keeps going: the squished sprite goes with it
+        _, _, (_, y2) = _squish_frame(player)
+        assert y2 == y - 10
+
+    def test_respawning_clears_the_squish(self, player, make_block, make_mover, level, monkeypatch) -> None:
+        monkeypatch.setattr("Player.display_text", lambda *args, **kwargs: None)
+        wall, mover = self._pinned_against_wall(player, make_block, make_mover, level, gap = 5)
+        self._run(player, mover, 1.0, hold = player.move_left)
+        player.revert()
+        assert player.squish is None and player.hp > 0
+
+    def test_overlapping_a_wall_without_a_moving_block_is_left_alone(self, player, make_block) -> None:
+        wall = make_block(col = 5, row = 2)
+        player.rect.center = wall.rect.midleft           # e.g. growing beside a wall
+        player.__resolve_squish__(player.rect)
+        assert player.hp > 0
 
 
 class TestWalls:

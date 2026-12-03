@@ -97,8 +97,9 @@ def boot(open_display: bool = True,
 
     patches.install(Helpers)
 
-    atexit.register(shutil.rmtree, home, True)
-    atexit.register(shutil.rmtree, assets_parent, True)
+    atexit.register(lambda: shutil.rmtree(home, ignore_errors = True))
+    atexit.register(lambda: shutil.rmtree(assets_parent, ignore_errors = True))
 
-    _ENVIRONMENT = Environment(home = home, assets_root = assets_root, window = window)
-    return _ENVIRONMENT
+    environment  = Environment(home = home, assets_root = assets_root, window = window)
+    _ENVIRONMENT = environment
+    return environment

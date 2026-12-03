@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import random
 from pathlib import Path
+from typing import Any, TypeVar
 
 import pygame
 import pytest
@@ -46,6 +47,15 @@ from Helpers import (
 from support.assets import FRAME, FRAMES, LEVEL_NAME, MOVEMENT_STATES
 from support.patches import HandledError
 
+_T = TypeVar("_T")
+
+
+
+
+def _loaded(value: _T | None) -> _T:
+    """The loader's result, asserting it found something (the loaders return None for a missing folder)."""
+    assert value is not None
+    return value
 
 # --------------------------------------------------------------------------- #
 # enums and constants
@@ -100,6 +110,7 @@ def test_colour_constants_are_opaque_rgba() -> None:
 # --------------------------------------------------------------------------- #
 # handle_exception (the real one)
 # --------------------------------------------------------------------------- #
+# noinspection PyUnresolvedReferences
 def test_real_handle_exception_writes_a_timestamped_log(
         monkeypatch: pytest.MonkeyPatch, game_data_dir: Path) -> None:
     """The crash handler's one durable side effect is the log file."""
@@ -128,7 +139,8 @@ class _NamedTrigger:
         self.name = name
 
 
-class TestLinkTrigger:
+# noinspection PyTypeChecker
+class TestLinkTrigger:  # duck-typed triggers: link_trigger only reads .name
     def test_matches_on_case_insensitive_prefix(self) -> None:
         triggers = [_NamedTrigger("Alarm (0, 0)"), _NamedTrigger("Gate (96, 0)")]
         assert link_trigger(["alarm"], triggers) == [triggers[0]]
@@ -221,12 +233,12 @@ class TestImageHelpers:
 # --------------------------------------------------------------------------- #
 class TestLoadImages:
     def test_keys_are_uppercased_file_stems(self) -> None:
-        images = load_images("Icons", "Timer")
+        images = _loaded(load_images("Icons", "Timer"))
         assert set("0123456789") <= set(images)
         assert "COLON" in images and "DECIMAL" in images
 
     def test_single_level_directories_work_too(self) -> None:
-        images = load_images("Background", None)
+        images = _loaded(load_images("Background", None))
         assert "BLUE" in images
 
     def test_missing_directory_is_fatal(self) -> None:
@@ -317,7 +329,7 @@ class TestPickerAndLevelImages:
 
 class TestDataLoaders:
     def test_load_json_dict_parses(self) -> None:
-        data = load_json_dict("ReferenceDicts/GameObjects", f"{LEVEL_NAME.lower()}.agd")
+        data = _loaded(load_json_dict("ReferenceDicts/GameObjects", f"{LEVEL_NAME.lower()}.agd"))
         assert data["B"]["type"] == "Block"
 
     def test_load_json_dict_missing_file_is_fatal(self) -> None:
@@ -325,7 +337,7 @@ class TestDataLoaders:
             load_json_dict("ReferenceDicts/GameObjects", "nope.agd")
 
     def test_load_object_dicts_keys_on_uppercased_stem(self) -> None:
-        dicts = load_object_dicts("ReferenceDicts/GameObjects")
+        dicts = _loaded(load_object_dicts("ReferenceDicts/GameObjects"))
         assert LEVEL_NAME in dicts
         assert dicts[LEVEL_NAME]["P"]["type"] == "Player"
 
@@ -333,12 +345,12 @@ class TestDataLoaders:
         folder = assets_root / "ReferenceDicts" / "GameObjects"
         (folder / "README.txt").write_text("ignore me")
         try:
-            assert "README" not in load_object_dicts("ReferenceDicts/GameObjects")
+            assert "README" not in _loaded(load_object_dicts("ReferenceDicts/GameObjects"))
         finally:
             (folder / "README.txt").unlink()
 
     def test_load_levels_returns_a_row_list_per_level(self) -> None:
-        levels = load_levels("Levels")
+        levels = _loaded(load_levels("Levels"))
         assert LEVEL_NAME in levels
         rows = levels[LEVEL_NAME]
         assert all(len(row) == len(rows[0]) for row in rows)
@@ -350,18 +362,18 @@ class TestDataLoaders:
 
 class TestLoadAudios:
     def test_keys_are_uppercased_sub_directory_names(self) -> None:
-        audios = load_audios("blocks")
+        audios = _loaded(load_audios("blocks"))
         assert "DOOR" in audios and "SMASH_BOX" in audios
 
     def test_every_entry_is_a_list_of_sounds(self) -> None:
-        audios = load_audios("player")
+        audios = _loaded(load_audios("player"))
         assert all(isinstance(s, pygame.mixer.Sound) for s in audios["RUN"])
         assert len(audios["RUN"]) == 2
 
     def test_the_same_file_yields_the_same_shared_sound_object(self) -> None:
         """The de-duplication pass in load_audios is what keeps memory flat."""
-        audios = load_audios("player")
-        first  = load_audios("player")
+        audios = _loaded(load_audios("player"))
+        first  = _loaded(load_audios("player"))
         # Within one call, identical paths collapse onto one Sound; across calls the
         # cache is rebuilt, so only the within-call guarantee is asserted.
         assert len({id(s) for s in audios["RUN"]}) == len(audios["RUN"])
@@ -396,7 +408,8 @@ class _FakeChannel:
         self.volumes.append((left, right))
 
 
-class TestSetSoundSource:
+# noinspection PyTypeChecker
+class TestSetSoundSource:  # a recording fake stands in for pygame.mixer.Channel
     @pytest.fixture
     def channel(self) -> _FakeChannel:
         return _FakeChannel()
@@ -554,10 +567,14 @@ class TestGamepadButtonNames:
     relabel of the same indices rather than a different set of them.
     """
 
-    def _bound_buttons(self, controller, layout: str) -> set[int]:
+    @staticmethod
+    def _bound_buttons(controller, layout: str) -> set[int]:
         """The button indices a layout actually binds (its axes and Nones excluded)."""
-        return {value for action, value in controller.GAMEPAD_LAYOUTS[layout].items()
-                if action.startswith("button_") and value is not None}
+        buttons: set[int] = set()
+        for action, value in controller.GAMEPAD_LAYOUTS[layout].items():
+            if action.startswith("button_") and value is not None:
+                buttons.add(value)
+        return buttons
 
     def test_every_layout_that_binds_buttons_has_a_name_table(self, controller) -> None:
         binding = {name for name in controller.GAMEPAD_LAYOUTS
@@ -705,24 +722,24 @@ class TestLoadPath:
         assert load_path([], 0, 0, 96) is None
 
     def test_offsets_are_relative_to_the_entity_tile(self) -> None:
-        path = load_path(["12"], i = 3, j = 4, block_size = 96)
+        path = _loaded(load_path(["12"], i = 3, j = 4, block_size = 96))
         assert (path[0].x, path[0].y) == ((1 + 4) * 96, (2 + 3) * 96)
 
     def test_a_repeated_point_flags_a_wait_rather_than_adding_a_node(self) -> None:
-        path = load_path(["00", "20", "20"], 0, 0, 96)
+        path = _loaded(load_path(["00", "20", "20"], 0, 0, 96))
         assert len(path) == 2
         assert path[-1].wait is True
         assert path[0].wait is False
 
     def test_points_start_without_a_wait_flag(self) -> None:
-        assert load_path(["00", "10"], 0, 0, 96)[0].wait is False
+        assert _loaded(load_path(["00", "10"], 0, 0, 96))[0].wait is False
 
     def test_a_non_numeric_point_is_fatal(self) -> None:
         with pytest.raises(HandledError):
             load_path(["ab"], 0, 0, 96)
 
     def test_accepts_a_tuple_as_well_as_a_list(self) -> None:
-        assert len(load_path(("00", "11"), 0, 0, 96)) == 2
+        assert len(_loaded(load_path(("00", "11"), 0, 0, 96))) == 2
 
 
 def test_path_point_holds_coordinates_and_a_wait_flag() -> None:
@@ -736,9 +753,9 @@ def test_path_point_holds_coordinates_and_a_wait_flag() -> None:
 class _PropTarget:
     def __init__(self, name: str) -> None:
         self.name      = name
-        self.hp        = 100
-        self.speed     = 1.0
-        self.abilities = {"can_fly": False}
+        self.hp:        Any = 100        # set_property may assign whatever type it coerced the value to
+        self.speed:     Any = 1.0
+        self.abilities      = {"can_fly": False}
 
 
 class _PropLevel:
@@ -751,8 +768,10 @@ class _Trigger:
         self.level = _PropLevel(entities)
 
 
-class TestSetProperty:
-    def _trigger(self, *names: str) -> tuple[_Trigger, list[_PropTarget]]:
+# noinspection PyTypeChecker
+class TestSetProperty:  # duck-typed trigger/targets: set_property only reads .level.entities and their attributes
+    @staticmethod
+    def _trigger(*names: str) -> tuple[_Trigger, list[_PropTarget]]:
         targets = [_PropTarget(name) for name in names]
         return _Trigger(targets), targets
 
@@ -795,8 +814,7 @@ class TestSetProperty:
     def test_string_values_are_coerced(self, raw: str, expected) -> None:
         trigger, (guard,) = self._trigger("Guard")
         set_property(trigger, {"target": "Guard", "property": "speed", "value": raw})
-        assert guard.speed == expected
-        assert isinstance(guard.speed, type(expected))
+        assert isinstance(guard.speed, type(expected)) and guard.speed == expected
 
     def test_decimal_strings_are_coerced(self) -> None:
         """``"12.5".isnumeric()`` is False, so decimals used to be assigned as strings."""
@@ -808,8 +826,7 @@ class TestSetProperty:
     def test_negative_number_strings_are_coerced(self) -> None:
         trigger, (guard,) = self._trigger("Guard")
         set_property(trigger, {"target": "Guard", "property": "speed", "value": "-3"})
-        assert guard.speed == -3
-        assert isinstance(guard.speed, int)
+        assert isinstance(guard.speed, int) and guard.speed == -3
 
     def test_a_non_numeric_string_is_left_alone(self) -> None:
         trigger, (guard,) = self._trigger("Guard")
@@ -869,7 +886,8 @@ class TestSetProperty:
 # --------------------------------------------------------------------------- #
 # display_text (the real one, driven in its non-blocking configuration)
 # --------------------------------------------------------------------------- #
-class TestRealDisplayText:
+# noinspection PyUnresolvedReferences
+class TestRealDisplayText:  # real_display_text is attached by tests/support/patches.py
     def test_renders_without_sleeping_when_asked_not_to(self, controller) -> None:
         Helpers.real_display_text("Hello agent.", controller, should_type_text = False,
                                   should_sleep = False)

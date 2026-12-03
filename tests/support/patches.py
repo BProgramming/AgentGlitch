@@ -68,7 +68,7 @@ def _recording_handle_exception(msg: str) -> None:
     raise HandledError(msg)
 
 
-def _recording_display_text(output: Any, controller: Any = None, **kwargs: Any) -> None:
+def _recording_display_text(output: Any, _controller: Any = None, **kwargs: Any) -> None:
     display_text_calls.append(DisplayTextCall(output, kwargs))
     return None
 

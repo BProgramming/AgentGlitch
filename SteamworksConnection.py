@@ -2,7 +2,8 @@ from __future__ import annotations
 import sys
 import os
 from pathlib import Path
-from Helpers import handle_exception, DLC_APP_ID
+# noinspection PyUnusedImports
+from Helpers import handle_exception, DLC_APP_ID   # DLC_APP_ID: for has_dlc, once the TODO there is undone
 
 # os.add_dll_directory is Windows-only (Python 3.8+).
 # On Linux/macOS the shared library (libsteam_api.so / SteamworksPy.so) is
@@ -38,6 +39,7 @@ class SteamworksConnection:
             handle_exception(f"{e}")
         return sw
 
+    # noinspection PyMethodMayBeStatic
     def has_dlc(
             self: SteamworksConnection,
     ) -> dict[str, bool]:

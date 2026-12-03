@@ -33,7 +33,6 @@ from Helpers import (
     player_health_scale,
 )
 from NonPlayer import NonPlayer
-from Player import Player
 
 #: a test sprite set that, like the real player sets, includes a death animation (dead.png)
 DEATH_ANIMATED = "Player1"

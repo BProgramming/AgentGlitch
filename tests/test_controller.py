@@ -215,6 +215,7 @@ class TestPersistence:
         real_controller.save_player_profile()
         assert (game_data_dir / "profile.p").is_file()
 
+    # noinspection PyUnresolvedReferences
     def test_quit_saves_the_profile_before_exiting(self, real_controller: Controller,
                                                    monkeypatch: pytest.MonkeyPatch,
                                                    game_data_dir) -> None:
@@ -232,6 +233,7 @@ class TestPersistence:
 # music
 # --------------------------------------------------------------------------- #
 class TestMusic:
+    # noinspection PyUnresolvedReferences
     def test_queueing_uses_the_levels_playlist_by_default(
             self, real_controller: Controller, wired_level: StubLevel,
             monkeypatch: pytest.MonkeyPatch) -> None:
@@ -244,6 +246,7 @@ class TestMusic:
         assert real_controller.music == wired_level.music
         assert loaded == ["one.mp3"]
 
+    # noinspection PyUnresolvedReferences
     def test_an_explicit_playlist_overrides_the_level(self, real_controller: Controller,
                                                       wired_level: StubLevel,
                                                       monkeypatch: pytest.MonkeyPatch) -> None:
@@ -252,6 +255,7 @@ class TestMusic:
         real_controller.queue_track_list(["boss.mp3"])
         assert real_controller.music == ["boss.mp3"]
 
+    # noinspection PyUnresolvedReferences
     def test_cycling_advances_the_index(self, real_controller: Controller,
                                         wired_level: StubLevel,
                                         monkeypatch: pytest.MonkeyPatch) -> None:
@@ -261,6 +265,7 @@ class TestMusic:
         real_controller.cycle_music()
         assert real_controller.music_index == 1
 
+    # noinspection PyUnresolvedReferences
     def test_cycling_past_the_end_restarts_the_playlist(self,
                                                         real_controller: Controller,
                                                         wired_level: StubLevel,
@@ -351,7 +356,8 @@ class TestSingleInput:
                             lambda: (calls.append(1), 0.0)[1])
         return calls
 
-    def _key(self, controller: Controller, action: str) -> int:
+    @staticmethod
+    def _key(controller: Controller, action: str) -> int:
         return Controller.KEYBOARD_LAYOUTS[controller.active_keyboard_layout][action][0]
 
     def test_the_pause_key_pauses(self, real_controller: Controller,
@@ -403,7 +409,8 @@ class TestSingleInput:
 
 
 class TestContinuousInput:
-    def _key(self, controller: Controller, action: str) -> int:
+    @staticmethod
+    def _key(controller: Controller, action: str) -> int:
         return Controller.KEYBOARD_LAYOUTS[controller.active_keyboard_layout][action][0]
 
     def test_the_right_key_moves_the_player_right(self, real_controller: Controller,
@@ -514,6 +521,7 @@ class _ScriptedLoop:
         return self.values.pop(0)
 
 
+# noinspection PyUnresolvedReferences
 @pytest.fixture
 def quiet_menus(real_controller: Controller, monkeypatch: pytest.MonkeyPatch):
     """Silence every menu fade so the flows run in a single frame."""
@@ -528,6 +536,7 @@ def quiet_menus(real_controller: Controller, monkeypatch: pytest.MonkeyPatch):
 
     def _script(menu_name: str, *values: int | None) -> _ScriptedLoop:
         loop = _ScriptedLoop(*values)
+        # noinspection PyUnresolvedReferences
         monkeypatch.setattr(getattr(real_controller, menu_name), "loop", loop)
         return loop
 
@@ -692,7 +701,7 @@ class TestControlsMenu:
 
         # controls() re-seeds the picker from the active layout before opening it, so
         # the choice has to be made inside the picker.
-        def _pick(selector, **kwargs) -> bool:
+        def _pick(selector, **_kwargs) -> bool:
             selector.image_index = 1
             return True
 

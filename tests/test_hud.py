@@ -30,6 +30,7 @@ class TestConstruction:
             assert getattr(hud, attr) is not None
 
     def test_the_timer_glyphs_cover_digits_and_punctuation(self, hud: HUD) -> None:
+        assert hud.time_characters is not None
         assert set("0123456789") <= set(hud.time_characters)
         assert "COLON" in hud.time_characters
         assert "DECIMAL" in hud.time_characters
@@ -45,8 +46,10 @@ class TestConstruction:
     def test_a_retro_hud_tints_its_glyphs(self, player, window) -> None:
         plain = HUD(player, window)
         retro = HUD(player, window, retro = True)
-        assert plain.time_characters["0"].get_at((2, 2)) != \
-               retro.time_characters["0"].get_at((2, 2))
+        assert plain.time_characters is not None and retro.time_characters is not None
+        plain_zero, retro_zero = plain.time_characters["0"], retro.time_characters["0"]
+        assert plain_zero is not None and retro_zero is not None
+        assert plain_zero.get_at((2, 2)) != retro_zero.get_at((2, 2))
 
 
 class TestObjectiveBanner:
@@ -57,8 +60,10 @@ class TestObjectiveBanner:
 
     def test_the_capsule_widens_with_the_text(self, hud: HUD) -> None:
         hud.activate_objective("Go")
+        assert hud.objective_capsule is not None
         narrow = hud.objective_capsule.get_width()
         hud.activate_objective("Go somewhere considerably further away than that")
+        assert hud.objective_capsule is not None
         assert hud.objective_capsule.get_width() > narrow
 
     def test_the_banner_is_drawn_in_the_top_right(self, hud: HUD,
@@ -76,9 +81,11 @@ class TestHealthBars:
 
     def test_the_bar_shrinks_as_health_drops(self, hud: HUD, player) -> None:
         hud.draw("00:00.0")
+        assert hud.hp_bar is not None
         full = hud.hp_bar.get_width()
         player.hp = player.max_hp / 4
         hud.draw("00:00.0")
+        assert hud.hp_bar is not None
         assert hud.hp_bar.get_width() < full
 
     def test_the_bar_never_reaches_zero_width(self, hud: HUD, player) -> None:
@@ -131,11 +138,14 @@ class TestAbilityIcons:
         player.abilities["can_teleport"] = True
         player.cooldowns["teleport"] = 3.0
         hud.draw("00:00.0")
-        assert hud.icon_teleport.get_alpha() < 255
+        assert hud.icon_teleport is not None
+        alpha = hud.icon_teleport.get_alpha()
+        assert alpha is not None and alpha < 255
 
     def test_a_spent_jump_dims_the_jump_icon(self, hud: HUD, player) -> None:
         player.jump_count = player.max_jumps
         hud.draw("00:00.0")
+        assert hud.icon_jump is not None
         assert hud.icon_jump.get_alpha() == 128
 
 
@@ -204,6 +214,7 @@ class TestPanelSlide:
     def test_both_panels_share_one_pixel_offset_set_by_the_wider_panel(self, hud: HUD) -> None:
         assert hud.panel_slide_px == hud.time_capsule.get_width()
         hud.activate_objective("A much longer objective than the timer is wide")
+        assert hud.objective_capsule is not None
         assert hud.objective_capsule.get_width() > hud.time_capsule.get_width()
         assert hud.panel_slide_px == hud.objective_capsule.get_width()
         hud.update(0.05)

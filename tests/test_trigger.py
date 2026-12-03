@@ -336,7 +336,8 @@ class TestSoundTrigger:
         played: list = []
 
         class _Channel:
-            def play(self, sound):
+            @staticmethod
+            def play(sound):
                 played.append(sound)
 
         monkeypatch.setattr(pygame.mixer, "find_channel", lambda force = False: _Channel())
@@ -367,7 +368,8 @@ class TestSpawnTrigger:
             "block_size":     96,
         }
 
-    def _spawner(self, level, controller, refs, token: str, coords: str = "2 3",
+    @staticmethod
+    def _spawner(level, controller, refs, token: str, coords: str = "2 3",
                  **kwargs) -> SpawnTrigger:
         return _make(SpawnTrigger, level, controller,
                      {"ref": refs, "input": {"name": token, "coords": coords}}, **kwargs)
@@ -471,7 +473,8 @@ class TestSwapLevelTrigger:
 # TextTrigger
 # --------------------------------------------------------------------------- #
 class TestTextTrigger:
-    def _text(self, level, controller, message_audios, payload, **kwargs) -> TextTrigger:
+    @staticmethod
+    def _text(level, controller, message_audios, payload, **kwargs) -> TextTrigger:
         return _make(TextTrigger, level, controller,
                      {"ref": message_audios, "input": payload}, **kwargs)
 

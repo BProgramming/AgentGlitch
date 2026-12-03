@@ -65,6 +65,7 @@ class TestLoadImage:
     def test_slices_a_half_tile_and_doubles_it(self, image_master,
                                                assets_root: Path) -> None:
         sprite = Block.load_image(_terrain(assets_root), 96, 96, image_master, 0, 0)
+        assert sprite is not None
         assert sprite.get_size() == (96, 96)     # (96//2) * 2
 
     def test_the_source_sheet_is_cached(self, image_master, assets_root: Path) -> None:
@@ -89,7 +90,8 @@ class TestPlaySound:
         played: list = []
 
         class _Channel:
-            def play(self, sound): played.append(sound)
+            @staticmethod
+            def play(sound): played.append(sound)
             def set_volume(self, *a): pass
 
         monkeypatch.setattr(pygame.mixer, "find_channel", lambda *a, **k: _Channel())
@@ -136,6 +138,7 @@ class TestBreakableBlock:
     def test_the_mask_is_refreshed_with_the_damaged_sprite(self, crate: BreakableBlock,
                                                            player) -> None:
         crate.get_hit(player)
+        assert crate.mask is not None
         assert crate.mask.get_size() == crate.sprite_damaged.get_size()
 
     def test_a_destroyed_crate_does_not_come_back_on_load(self,
@@ -177,6 +180,7 @@ class TestMovingBlock:
         assert abs(lift.x_vel) <= abs(lift.speed)
 
     def test_arriving_at_a_wait_point_starts_the_pause(self, lift: MovingBlock) -> None:
+        assert lift.patrol_path is not None
         lift.patrol_path[0].wait = True
         lift.patrol_path_index   = 0
         lift.rect.topleft = (int(lift.patrol_path[0].x), int(lift.patrol_path[0].y))
@@ -278,6 +282,7 @@ class TestMovingBlock:
         lift.patrol_path_index = 1
         lift.y_vel = 500
         lift.move(0, 10_000)
+        assert lift.patrol_path is not None
         assert lift.rect.y == int(lift.patrol_path[1].y)
 
     def test_fractional_horizontal_moves_accumulate(self, lift: MovingBlock) -> None:
@@ -291,6 +296,7 @@ class TestMovingBlock:
                                                     direction: int) -> None:
         # int() truncates toward zero, which used to make lifts ~20% fast going up and ~10% slow going down.
         lift.patrol_path_index      = 1
+        assert lift.patrol_path is not None
         lift.patrol_path[1].y       = 300 + (direction * 10_000)   # a waypoint well out of reach
         lift.rect.y, lift.y_vel     = 300, direction * 100.0
         for _ in range(150):
@@ -300,6 +306,7 @@ class TestMovingBlock:
     def test_reaching_a_waypoint_clears_the_carried_fraction(self, lift: MovingBlock) -> None:
         lift.y_remainder       = 0.6
         lift.patrol_path_index = 1
+        assert lift.patrol_path is not None
         lift.patrol_path[1].y  = lift.rect.y + 5
         lift.y_vel             = 500
         lift.move(0, 10)                          # would overshoot: clamped onto the waypoint
@@ -673,7 +680,7 @@ class TestFallingHazard:
         crusher.should_fire = True
         for _ in range(40):
             crusher.loop(0.05)
-            if crusher.y_vel == 0 and crusher.has_fired:
+            if crusher.y_vel == 0.0 and crusher.has_fired:
                 break
         assert "LANDBURST" in vfx.image_names
 
@@ -747,7 +754,7 @@ class TestFallingHazard:
         crusher.should_fire = True
         for _ in range(60):
             crusher.loop(0.05)
-            if crusher.y_vel == 0 and crusher.has_fired:
+            if crusher.y_vel == 0.0 and crusher.has_fired:
                 break
         assert crusher.fall_offset == 0.0
 

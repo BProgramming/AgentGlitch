@@ -91,7 +91,7 @@ def save(
         hud.save_icon_timer = 1.0
 
     data = {"level": level.name, "time": level.time, "objective": controller.active_objective}
-    for ent in level.entities + level.objectives_collected:
+    for ent in level.entities + level.objectives_collected + getattr(level, "triggers_fired", []):
         ent_data = ent.save()
         if ent_data is not None:
             data.update(ent_data)
@@ -125,15 +125,24 @@ def load_part2(
     if data is None or level is None:
         return False
     else:
-        level.time                  = 0 if data.get("time") is None else data["time"]
+        level.time                  = 0.0 if data.get("time") is None else data["time"]
         controller.active_objective = None if data.get("objective") is None else data["objective"]
+        # Fired triggers first: they restore what they changed (an elevator switched on, a door unlocked, an entity
+        # spawned) without firing again, so no cinematic or text replays. Other entities' saved state comes after,
+        # so it wins over anything a restore set, and spawned entities get theirs too.
+        for trigger in list(level.triggers):
+            trigger_data: dict = data.get(trigger.name) or {}
+            if trigger_data.get("has_fired"):
+                trigger.load(trigger_data)
+                trigger.restore()
+                if trigger.fire_once:
+                    level.queue_purge(trigger)
         for ent in level.entities:
+            if ent in level.triggers:
+                continue
             ent_data = data.get(ent.name)
             if ent_data is not None:
-                if hasattr(ent, "has_fired") and ent.has_fired:
-                    level.queue_purge(ent)
-                else:
-                    ent.load(ent_data)
+                ent.load(ent_data)
             elif ent.purgeable_on_load:
                 level.queue_purge(ent)
         level.purge()

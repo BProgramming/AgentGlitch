@@ -106,6 +106,7 @@ class TestOffsetClamping:
     def test_the_offset_never_goes_past_the_left_edge(self, prepared: Camera) -> None:
         prepared.focus_point(0, 0)
         prepared.__update_offset__()
+        assert prepared.level is not None
         assert prepared.offset_x >= prepared.level.level_bounds[0][0]
 
     def test_the_offset_never_goes_past_the_right_edge(self, prepared: Camera,
@@ -162,6 +163,23 @@ class TestLayers:
 
 
 class TestDraw:
+    def test_a_single_background_lines_up_when_nudged_past_the_edge(self, camera: Camera, level,
+                                                                    hud: HUD) -> None:
+        """At offset -1 the background's first column belongs one pixel in from the window edge, not at 0."""
+        level.background = "Wide.png"
+        camera.prepare(level, hud)
+        assert camera.bg_image is not None
+        camera.bg_image.fill((0, 0, 0))
+        camera.bg_image.fill((255, 0, 0), (0, 0, 1, camera.bg_image.get_height()))   # mark its first column
+        monkey_draw = level.draw
+        level.draw = lambda *args, **kwargs: None
+        try:
+            camera.offset_x, camera.offset_y = -1, 0
+            camera.draw(level.controller.master_volume)
+        finally:
+            level.draw = monkey_draw
+        assert camera.win.get_at((1, 5))[:3] == (255, 0, 0)
+
     def test_drawing_composes_background_level_and_hud(self, camera: Camera, level,
                                                        hud: HUD, player) -> None:
         level.background = "Wide.png"
@@ -238,3 +256,19 @@ def test_a_camera_offset_past_the_background_draws_nothing_rather_than_raising(
 
     camera.offset_x = camera.offset_y = 100_000
     camera.draw(controller.master_volume)
+
+
+# noinspection PyUnresolvedReferences
+def test_particle_jitter_nudges_the_picture_but_not_the_hud(prepared: Camera, level, monkeypatch) -> None:
+    """Film gate weave: the background, level and foreground shift by the effects' jitter; the HUD stays put."""
+    class Nudge:
+        jitter_offset = (1, -1)
+    monkeypatch.setattr(level, "particle_effects", [Nudge()])
+    seen = {}
+    monkeypatch.setattr(level, "draw", lambda win, x, y, volume: seen.setdefault("level", (x, y)))
+    monkeypatch.setattr(prepared.hud, "draw", lambda *args, **kwargs: seen.setdefault("hud", True))
+    prepared.offset_x, prepared.offset_y = 100, 50
+    prepared.draw({})
+    assert seen["level"] == (101, 49)
+    assert seen["hud"] is True
+    assert (prepared.offset_x, prepared.offset_y) == (100, 50)          # the camera itself doesn't move
