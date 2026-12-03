@@ -527,6 +527,30 @@ class NonPlayer(Actor):
             self.has_barked        = False
         return super().loop(dtime)
 
+    def snapshot(
+            self: NonPlayer,
+    ) -> dict[str, Any]:
+        """Return the actor's revert-point state plus where it is in its patrol and how alert it is."""
+        data = super().snapshot()
+        data.update({
+            "alert_state":       self.alert_state,
+            "patrol_path_index": self.patrol_path_index,
+            "waiting_for_door":  self._waiting_for_door,
+        })
+        return data
+
+    def restore_snapshot(
+            self: NonPlayer,
+            data: dict[str, Any],
+    ) -> None:
+        """Put the actor back on its patrol, as alert as it was then, with no message waiting to show."""
+        super().restore_snapshot(data)
+        self.alert_state       = data["alert_state"]
+        self.patrol_path_index = data["patrol_path_index"]
+        self._waiting_for_door = data["waiting_for_door"]
+        self.queued_message    = None
+        return None
+
     def die(
             self: NonPlayer,
     ) -> float:

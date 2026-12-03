@@ -268,6 +268,8 @@ class StubLevel(Level):
         self.enemies_available    = 0
         self.boss_hp_pct          = None
         self.hot_swap_level       = None
+        self.revert_snapshot      = None
+        self.time_since_snapshot  = 0.0
 
     # -- convenience used by the unit tests --------------------------------- #
     def set_player(self, player: Any) -> Any:

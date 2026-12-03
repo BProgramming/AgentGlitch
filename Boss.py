@@ -65,6 +65,23 @@ class Boss(NonPlayer):
         self.show_health_bar:    bool                = show_health_bar
         self.trigger:            str | list[Trigger] = trigger if trigger else []
 
+    def snapshot(
+            self: Boss,
+    ) -> dict:
+        """Return the boss's revert-point state plus whether it was on screen (its music and health bar follow)."""
+        data = super().snapshot()
+        data["is_on_screen"] = self.is_on_screen
+        return data
+
+    def restore_snapshot(
+            self: Boss,
+            data: dict,
+    ) -> None:
+        """Put the boss back; its music catches up on its next loop, from its hp and whether it is on screen."""
+        super().restore_snapshot(data)
+        self.is_on_screen = data["is_on_screen"]
+        return None
+
     def die(
             self: Boss,
     ) -> float:

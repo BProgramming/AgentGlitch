@@ -119,6 +119,24 @@ class Objective(Entity):
             self.level.queue_purge(self)
         return None
 
+    def snapshot(
+            self: Objective,
+    ) -> dict:
+        """Return the objective's revert-point state, including whether it can be collected yet."""
+        data = super().snapshot()
+        data["is_active"] = self.is_active
+        return data
+
+    def restore_snapshot(
+            self: Objective,
+            data: dict,
+    ) -> None:
+        """Put the objective back, uncollected if it was taken since. Unlike load(), this never collects it: the
+        level restores its collected list itself."""
+        super().restore_snapshot(data)
+        self.is_active = data["is_active"]
+        return None
+
     def __collect__(
             self: Objective,
     ) -> float:

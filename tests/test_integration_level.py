@@ -8,13 +8,14 @@ and the factory disagree about a constructor argument, this is where it shows up
 
 from __future__ import annotations
 
+import pickle
 from typing import Any
 
 import pygame
 import pytest
 
 import SaveLoad
-from Block import Block, Hazard
+from Block import Block, BreakableBlock, Hazard
 from Camera import Camera
 from HUD import HUD
 from Level import Level
@@ -224,6 +225,52 @@ class TestSaveRoundTrip:
     def test_the_hud_can_render_the_reloaded_level(self, game_world) -> None:
         SaveLoad.save(game_world["level"], game_world["hud"], game_world["controller"])
         game_world["hud"].draw(game_world["level"].formatted_time)
+
+
+class TestRevertRoundTrip:
+    """Dying reverts the whole built level to its last revert point, every entity type included."""
+
+    @staticmethod
+    def _wreck(world) -> None:
+        level = world["level"]
+        for enemy in list(level.enemies):
+            enemy.die()
+        for objective in list(level.objectives):
+            objective.is_active = True
+            objective.get_hit(level.player)
+        for block in level.blocks:
+            if isinstance(block, BreakableBlock):
+                block.die()
+        TestRunningFrames._step(world, frames = 300)
+
+    def test_every_entity_is_back_as_it_was(self, game_world) -> None:
+        level = game_world["level"]
+        TestRunningFrames._step(game_world, frames = 60)
+        level.take_snapshot()
+        before = {id(ent): ent.snapshot() for ent in level.revert_snapshot.entities if ent is not level.player}
+        lists  = {name: list(getattr(level, name)) for name in ("enemies", "blocks", "hazards", "objectives")}
+        before = pickle.loads(pickle.dumps(before))    # what snapshot() returns is live: freeze it
+
+        self._wreck(game_world)
+        assert level.player.kills_this_level > 0 and level.objectives_collected
+        assert any(getattr(level, name) != members for name, members in lists.items())
+        level.revert()
+
+        for ent in level.revert_snapshot.entities:
+            if ent is not level.player and not (isinstance(ent, Trigger) and not ent.REVERTS_WITH_LEVEL):
+                assert ent.snapshot() == before[id(ent)], ent.name
+        for name, members in lists.items():
+            assert getattr(level, name) == members, name
+        assert level.player.kills_this_level == 0
+
+    def test_the_level_runs_and_saves_after_a_revert(self, game_world) -> None:
+        level = game_world["level"]
+        level.take_snapshot()
+        self._wreck(game_world)
+        level.revert()
+        TestRunningFrames._step(game_world, frames = 120)
+        SaveLoad.save(level, game_world["hud"], game_world["controller"])
+        assert SaveLoad.load_part1() is not None
 
 
 class TestDebugDumps:
