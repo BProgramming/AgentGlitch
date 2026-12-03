@@ -1,0 +1,16 @@
+# Runtime dependencies for Agent Glitch (what the game itself imports).
+#
+#   python3.12 -m pip install -r requirements.txt
+#
+# The game needs Python 3.12 or newer (see requirements-dev.txt for why).
+# For the test suite, also install requirements-dev.txt.
+#
+# Not listed because they don't come from PyPI:
+#   steamworks  the SteamworksPy wrapper, kept in the steamworks/ folder alongside the game (see setup_steamworks.sh)
+#   tkinter     part of the standard library, but a separate system package on some Linux distributions
+#               (e.g. python3-tk on Debian/Ubuntu)
+
+pygame>=2.5,<3
+simplevfx>=0.0.3                # 0.0.3 adds AfterimageEffect (teleport-dash trail)
+opencv-python>=4,<5             # cv2, for cinematics (tested with 4.x; 5 is a new major version)
+discord-rich-presence>=1.1      # discordrp, for Discord status
