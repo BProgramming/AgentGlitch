@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import Any, TYPE_CHECKING
+from typing import Any, NamedTuple, TYPE_CHECKING
 import csv
 import json
 import math
@@ -885,8 +885,16 @@ def set_property(
         triggering_entity: Entity,
         prop_to_set:       dict[str, Any],
 ) -> None:
-    """Set one or more properties (or abilities) on entities matching the given target names."""
+    """Set one or more properties (or abilities) on entities matching the given target names.
+
+    Each change is logged with the value it replaced (in level.property_log), so a level revert can undo it.
+    A plain block set to zero hp is removed here: the engine never updates plain blocks, so nothing else would.
+    """
+    from Block import Block    # here, not at the top: Block imports this module
+
     if prop_to_set:
+        level = triggering_entity.level
+        log: list | None = getattr(level, "property_log", None)
         targs, props, vals = prop_to_set["target"], prop_to_set["property"], prop_to_set["value"]
 
         if not isinstance(targs, list):
@@ -914,10 +922,44 @@ def set_property(
                             if math.isfinite(number):
                                 val = int(number) if number == int(number) else number
 
-                for ent in triggering_entity.level.entities:
+                for ent in level.entities:
                     if ent.name.casefold().startswith(targ.casefold()):
                         if hasattr(ent, prop):
+                            if log is not None:
+                                log.append(PropertyChange(ent, prop, False, getattr(ent, prop)))
                             setattr(ent, prop, val)
+                            if prop == "hp" and type(ent) is Block and isinstance(val, (int, float)) and val <= 0:
+                                level.queue_purge(ent)
                         elif prop.casefold().startswith("can_") and hasattr(ent, "abilities") and isinstance(ent.abilities, dict):
-                            ent.abilities[prop.casefold()] = val
+                            key = prop.casefold()
+                            if log is not None:
+                                log.append(PropertyChange(ent, key, True, ent.abilities.get(key, UNSET)))
+                            ent.abilities[key] = val
+    return None
+
+
+class PropertyChange(NamedTuple):
+    """One change set_property() made: the entity, the attribute (or ability) it set, and the value it replaced."""
+    entity:     Entity
+    name:       str
+    is_ability: bool
+    old_value:  Any
+
+
+UNSET = object()    # a PropertyChange's old value when the ability had not been set at all
+
+
+def undo_property_changes(
+        log: list[PropertyChange],
+) -> None:
+    """Undo logged property changes, newest first, so a property changed twice ends at its oldest value."""
+    for change in reversed(log):
+        if change.is_ability:
+            if change.old_value is UNSET:
+                change.entity.abilities.pop(change.name, None)
+            else:
+                change.entity.abilities[change.name] = change.old_value
+        else:
+            setattr(change.entity, change.name, change.old_value)
+    log.clear()
     return None

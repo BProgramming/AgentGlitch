@@ -19,7 +19,9 @@ from ParticleEffect import (
 )
 from Helpers import (
     validate_file_list,
+    undo_property_changes,
     ASSETS_FOLDER,
+    PropertyChange,
 )
 from EntityFactory import build_level
 from LevelSnapshot import LevelSnapshot
@@ -109,6 +111,7 @@ class Level:
         self.boss_hp_pct                  = None
         self.revert_snapshot: LevelSnapshot | None = None    # where dying reverts the level to (see revert())
         self.time_since_snapshot: float            = 0.0
+        self.property_log: list[PropertyChange]    = []      # PropertyTrigger changes since it (see set_property())
         self.hot_swap_level               = (None if meta_dict[name].get("hot_swap_level") is None or meta_dict.get(meta_dict[name]["hot_swap_level"]) is None else Level(meta_dict[name]["hot_swap_level"], levels, meta_dict, objects_dict, sprite_master, image_master, player_audios, enemy_audios, block_audios, message_audios, vfx_manager, win, controller, loading_screen))
 
     @property
@@ -197,6 +200,7 @@ class Level:
         """Make the level as it is now, with the player at their last safe spot, the point dying reverts to."""
         self.revert_snapshot     = LevelSnapshot(self)
         self.time_since_snapshot = 0.0
+        self.property_log.clear()    # changes before the revert point are part of it, never undone
         return None
 
     def update_revert_point(
@@ -227,8 +231,14 @@ class Level:
     def revert(
             self: Level,
     ) -> float:
-        """Revert the level to the last revert point and respawn the player there; return the frame-time offset."""
+        """Revert the level to the last revert point and respawn the player there; return the frame-time offset.
+
+        PropertyTrigger changes since the revert point are undone first, whatever they set on whatever entity. The
+        entities' own recorded state goes on after, so it wins where both cover a property (and, for a door, also
+        puts back the sprite that matches its lock).
+        """
         if self.revert_snapshot is not None:
+            undo_property_changes(self.property_log)
             self.revert_snapshot.restore(self)
         return self.player.revert()
 

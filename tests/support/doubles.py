@@ -270,6 +270,7 @@ class StubLevel(Level):
         self.hot_swap_level       = None
         self.revert_snapshot      = None
         self.time_since_snapshot  = 0.0
+        self.property_log: list   = []
 
     # -- convenience used by the unit tests --------------------------------- #
     def set_player(self, player: Any) -> Any:
