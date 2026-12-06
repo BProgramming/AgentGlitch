@@ -92,8 +92,8 @@ class LevelSnapshot:
         for ent, data in zip(self.entities, entity_states):
             ent.restore_snapshot(data)
 
-        # One-off triggers keep their current state (see Trigger.REVERTS_WITH_LEVEL): one that fired and left the
-        # level since stays gone, and is recorded as fired, so a save still knows about it.
+        # Triggers that don't revert keep their current state (see Trigger.REVERTS_WITH_LEVEL): one that fired and
+        # left the level since stays gone, and is recorded as fired, so a save still knows about it.
         spent = [trigger for trigger in level.triggers if not trigger.REVERTS_WITH_LEVEL and id(trigger) not in triggers_now]
         if spent:
             spent_ids      = {id(trigger) for trigger in spent}

@@ -19,7 +19,22 @@ from Level import Level
 from LevelSnapshot import LevelSnapshot
 from NonPlayer import NonPlayer, NPCAlertState
 from Projectile import Projectile
-from Trigger import CameraToPlayerTrigger, PropertyTrigger, RevertTrigger, SaveTrigger, SpawnTrigger
+from Trigger import (
+    AchievementTrigger,
+    CameraToPlayerTrigger,
+    CameraToPointTrigger,
+    ChangeLevelTrigger,
+    CinematicTrigger,
+    DiscordStatusTrigger,
+    ObjectiveTrigger,
+    PropertyTrigger,
+    RevertTrigger,
+    SaveTrigger,
+    SoundTrigger,
+    SpawnTrigger,
+    SwapLevelTrigger,
+    TextTrigger,
+)
 from support.assets import OBJECT_DICT
 
 
@@ -276,6 +291,51 @@ class TestObjectivesAndTriggers:
         assert objective in level.objectives and level.objectives_collected == []
         assert objective.hp > 0 and objective.is_active
         assert controller.active_objective == "Packet"
+
+    def test_a_text_trigger_fired_since_replays(self, level, controller, player, message_audios, display_texts) -> None:
+        text = _trigger(TextTrigger, level, controller, {"ref": message_audios, "input": {"file": "message.txt"}})
+        level.take_snapshot()
+        _fire(level, text, player)
+        level.revert()
+        assert text in level.triggers and not text.has_fired
+        shown = len(display_texts)
+        _fire(level, text, player)
+        assert len(display_texts) == shown + 1
+
+    def test_a_cinematic_trigger_fired_since_replays(self, level, controller, player) -> None:
+        from Cinematic import CinematicsManager
+
+        level.cinematics = CinematicsManager({"name": "intro", "type": "slide", "file": "slide.png"}, controller)
+        cinematic = _trigger(CinematicTrigger, level, controller, "intro")
+        level.take_snapshot()
+        _fire(level, cinematic, player)
+        level.cinematics.clear_queue()
+        level.revert()
+        _fire(level, cinematic, player)
+        assert level.cinematics.queued == ["intro"]
+
+    def test_a_sound_trigger_fired_since_replays(self, level, controller, player) -> None:
+        sound = _trigger(SoundTrigger, level, controller, "beep.wav")
+        level.take_snapshot()
+        _fire(level, sound, player)
+        level.revert()
+        assert sound in level.triggers and not sound.has_fired
+
+    def test_a_text_trigger_fired_before_the_revert_point_does_not_replay(self, level, controller, player, message_audios) -> None:
+        text = _trigger(TextTrigger, level, controller, {"ref": message_audios, "input": {"file": "message.txt"}})
+        _fire(level, text, player)
+        level.take_snapshot()
+        level.revert()
+        assert text not in level.triggers and text.has_fired
+
+    @pytest.mark.parametrize("cls", [CinematicTrigger, SoundTrigger, TextTrigger, PropertyTrigger, SpawnTrigger, ObjectiveTrigger])
+    def test_these_triggers_revert_with_the_level(self, cls) -> None:
+        assert cls.REVERTS_WITH_LEVEL
+
+    @pytest.mark.parametrize("cls", [AchievementTrigger, CameraToPlayerTrigger, CameraToPointTrigger, ChangeLevelTrigger,
+                                     DiscordStatusTrigger, RevertTrigger, SaveTrigger, SwapLevelTrigger])
+    def test_these_triggers_stay_fired(self, cls) -> None:
+        assert not cls.REVERTS_WITH_LEVEL
 
     def test_a_one_off_trigger_fired_since_stays_fired_and_gone(self, level, controller, player) -> None:
         camera = _trigger(CameraToPlayerTrigger, level, controller, None)

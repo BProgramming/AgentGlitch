@@ -22,9 +22,10 @@ if TYPE_CHECKING:
 
 
 class Trigger(Entity):
-    # Whether a level revert un-fires the trigger. Only triggers with lasting effects do (a door unlocked, an entity
-    # spawned, an objective switched on), since what they changed is reverted with the level and they can then fire
-    # again. One-off triggers (cinematics, text, sounds, achievements, saves) stay fired, so nothing replays.
+    # Whether a level revert un-fires the trigger, so the player can set it off again. Triggers with lasting effects
+    # do (a door unlocked, an entity spawned, an objective switched on), since what they changed is reverted with the
+    # level, and so do text, cinematic and sound triggers, which replay. The rest stay fired: achievements, saves,
+    # level changes and swaps, camera moves, Discord status and reverts happen once, whatever the player does after.
     REVERTS_WITH_LEVEL: bool = False
 
     def __init__(
@@ -77,7 +78,7 @@ class Trigger(Entity):
             self: Trigger,
             data: dict[str, Any],
     ) -> None:
-        """Un-fire the trigger if it reverts with the level; a one-off trigger keeps its current state."""
+        """Un-fire the trigger if it reverts with the level; one that does not revert keeps its current state."""
         if self.REVERTS_WITH_LEVEL:
             self.has_fired = data["has_fired"]
         return None
@@ -258,6 +259,8 @@ class ChangeLevelTrigger(Trigger):
 
 
 class CinematicTrigger(Trigger):
+    REVERTS_WITH_LEVEL = True    # replays after the player dies, if they set it off again
+
     def __init__(
             self:       CinematicTrigger,
             level:      Level,
@@ -479,6 +482,8 @@ class SaveTrigger(Trigger):
 
 
 class SoundTrigger(Trigger):
+    REVERTS_WITH_LEVEL = True    # replays after the player dies, if they set it off again
+
     def __init__(
             self:       SoundTrigger,
             level:      Level,
@@ -657,6 +662,8 @@ class SwapLevelTrigger(Trigger):
 
 
 class TextTrigger(Trigger):
+    REVERTS_WITH_LEVEL = True    # replays after the player dies, if they set it off again
+
     def __init__(
             self:       TextTrigger,
             level:      Level,
