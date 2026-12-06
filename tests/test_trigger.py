@@ -296,6 +296,42 @@ class TestPropertyTrigger:
     def test_a_null_specification_is_a_safe_no_op(self, level, controller, player) -> None:
         assert _make(PropertyTrigger, level, controller, None).collide(player) >= 0.0
 
+    def test_a_plain_block_set_to_zero_hp_is_removed(self, level, controller, player, make_block) -> None:
+        """The engine never updates plain blocks, so the trigger has to remove them itself (LEVEL3's hangar)."""
+        cover = make_block(col = 3, row = 2, name = "cov")
+        _make(PropertyTrigger, level, controller, {"target": "cov", "property": "hp", "value": "0"}).collide(player)
+        level.purge()
+        assert cover not in level.blocks and level.static_blocks[2][3] is None
+
+    def test_only_the_targeted_blocks_are_removed(self, level, controller, player, make_block) -> None:
+        cover, wall = make_block(col = 3, row = 2, name = "cov"), make_block(col = 4, row = 2, name = "wall")
+        _make(PropertyTrigger, level, controller, {"target": "cov", "property": "hp", "value": 0}).collide(player)
+        assert level.purge_queue["blocks"] == {cover}
+        level.purge()
+        assert wall in level.blocks
+
+    def test_a_plain_block_given_hp_stays(self, level, controller, player, make_block) -> None:
+        cover = make_block(col = 3, row = 2, name = "cov")
+        _make(PropertyTrigger, level, controller, {"target": "cov", "property": "hp", "value": 50}).collide(player)
+        level.purge()
+        assert cover in level.blocks and cover.hp == 50
+
+    def test_an_entity_the_engine_updates_is_left_to_remove_itself(self, level, controller, player, make_enemy) -> None:
+        """An enemy at zero hp still plays its death through its own loop, so the trigger doesn't remove it early."""
+        enemy = make_enemy()
+        _make(PropertyTrigger, level, controller, {"target": enemy.name.split(" ")[0], "property": "hp", "value": 0}).collide(player)
+        assert enemy not in level.purge_queue["enemies"]
+
+    def test_each_change_is_logged_with_the_value_it_replaced(self, level, controller, player, make_enemy) -> None:
+        enemy = make_enemy()
+        _make(PropertyTrigger, level, controller,
+              {"target": [enemy.name.split(" ")[0], "Player"], "property": ["hp", "can_double_jump"], "value": [5, True]}
+              ).collide(player)
+        assert [(change.entity, change.name, change.is_ability, change.old_value) for change in level.property_log] == [
+            (enemy, "hp", False, enemy.max_hp),
+            (player, "can_double_jump", True, False),
+        ]
+
 
 # --------------------------------------------------------------------------- #
 # RevertTrigger

@@ -304,6 +304,93 @@ class TestObjectivesAndTriggers:
 
 
 # --------------------------------------------------------------------------- #
+# property triggers: every change they make since the revert point is undone
+# --------------------------------------------------------------------------- #
+class TestPropertyLog:
+    def test_a_plain_block_a_trigger_destroyed_since_is_back(self, level, controller, player, make_block) -> None:
+        cover = make_block(col = 3, row = 2, name = "cov")
+        trigger = _trigger(PropertyTrigger, level, controller, {"target": "cov", "property": "hp", "value": 0})
+        level.take_snapshot()
+        _fire(level, trigger, player)
+        assert cover not in level.blocks and level.static_blocks[2][3] is None
+        level.revert()
+        assert cover.hp == 100
+        assert cover in level.blocks and level.static_blocks[2][3] is cover
+
+    def test_any_property_is_undone_even_one_the_snapshot_does_not_record(self, level, controller, player, make_enemy) -> None:
+        enemy = make_enemy(name = "Guard")
+        trigger = _trigger(PropertyTrigger, level, controller, {"target": "Guard", "property": "spot_range", "value": 1})
+        before = enemy.spot_range
+        level.take_snapshot()
+        _fire(level, trigger, player)
+        assert enemy.spot_range == 1
+        level.revert()
+        assert enemy.spot_range == before
+
+    def test_an_ability_that_was_never_set_is_removed_again(self, level, controller, player) -> None:
+        trigger = _trigger(PropertyTrigger, level, controller, {"target": "Player", "property": "can_fly", "value": True})
+        level.take_snapshot()
+        _fire(level, trigger, player)
+        assert player.abilities["can_fly"] is True
+        level.revert()
+        assert "can_fly" not in player.abilities
+
+    def test_a_property_changed_twice_goes_back_to_its_first_value(self, level, controller, player, make_enemy) -> None:
+        enemy = make_enemy(name = "Guard")
+        first  = _trigger(PropertyTrigger, level, controller, {"target": "Guard", "property": "spot_range", "value": 1})
+        second = _trigger(PropertyTrigger, level, controller, {"target": "Guard", "property": "spot_range", "value": 2})
+        before = enemy.spot_range
+        level.take_snapshot()
+        _fire(level, first, player)
+        _fire(level, second, player)
+        level.revert()
+        assert enemy.spot_range == before
+
+    def test_a_trigger_that_fires_repeatedly_is_undone_completely(self, level, controller, player, make_enemy) -> None:
+        enemy = make_enemy(name = "Guard")
+        trigger = _trigger(PropertyTrigger, level, controller, {"target": "Guard", "property": "spot_range", "value": 1},
+                           fire_once = False)
+        before = enemy.spot_range
+        level.take_snapshot()
+        _fire(level, trigger, player)
+        enemy.spot_range = 5
+        _fire(level, trigger, player)
+        level.revert()
+        assert enemy.spot_range == before
+
+    def test_a_change_made_before_the_revert_point_stays(self, level, controller, player, make_enemy) -> None:
+        enemy = make_enemy(name = "Guard")
+        trigger = _trigger(PropertyTrigger, level, controller, {"target": "Guard", "property": "spot_range", "value": 1})
+        _fire(level, trigger, player)
+        level.take_snapshot()
+        assert level.property_log == []
+        level.revert()
+        assert enemy.spot_range == 1
+
+    def test_dying_twice_from_the_same_point_undoes_each_change_once(self, level, controller, player, make_enemy) -> None:
+        enemy = make_enemy(name = "Guard")
+        trigger = _trigger(PropertyTrigger, level, controller, {"target": "Guard", "property": "spot_range", "value": 1})
+        before = enemy.spot_range
+        level.take_snapshot()
+        _fire(level, trigger, player)
+        level.revert()
+        assert level.property_log == []
+        enemy.spot_range = 7    # changed by something other than a trigger, after the revert
+        level.revert()
+        assert enemy.spot_range == 7
+        _fire(level, trigger, player)
+        level.revert()
+        assert enemy.spot_range == 7
+
+    def test_without_a_revert_point_nothing_is_undone(self, level, controller, player, make_enemy) -> None:
+        enemy = make_enemy(name = "Guard")
+        trigger = _trigger(PropertyTrigger, level, controller, {"target": "Guard", "property": "spot_range", "value": 1})
+        _fire(level, trigger, player)
+        level.revert()
+        assert enemy.spot_range == 1
+
+
+# --------------------------------------------------------------------------- #
 # restoring
 # --------------------------------------------------------------------------- #
 class TestRestoring:
