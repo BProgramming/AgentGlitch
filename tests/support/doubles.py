@@ -146,6 +146,7 @@ class StubController(RealController):
         self.active_objective: str | None = None
         self.should_store_steam_stats = False
         self.should_scroll_to_point: Any = None
+        self.should_freeze_frame:    Any = None
         self.should_hot_swap_level   = False
         self.goto_load = self.goto_main = self.goto_restart = False
         self.has_dlc: dict[str, bool] = {}

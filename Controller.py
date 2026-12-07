@@ -260,6 +260,7 @@ class Controller:
         self.music_index                      = 0
         self.should_hot_swap_level            = False
         self.should_scroll_to_point           = None
+        self.should_freeze_frame              = None    # (entity, seconds): a freeze frame for the engine to start
         self.active_objective: str | None     = None
         self.show_hud_panels:  bool           = True
 

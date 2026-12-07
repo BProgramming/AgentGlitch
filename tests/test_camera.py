@@ -272,3 +272,55 @@ def test_particle_jitter_nudges_the_picture_but_not_the_hud(prepared: Camera, le
     assert seen["level"] == (101, 49)
     assert seen["hud"] is True
     assert (prepared.offset_x, prepared.offset_y) == (100, 50)          # the camera itself doesn't move
+
+
+class TestFollowingAnEntity:
+    def test_once_reached_a_moving_target_is_followed(self, prepared: Camera) -> None:
+        prepared.focus_point(100, 50)
+        prepared.scroll_to_point(0.1, 100, 50, target_wait_time = 10.0, follow = True)
+        prepared.scroll_to_point(0.1, 400, 90, target_wait_time = 10.0, follow = True)
+        assert (prepared.focus_x, prepared.focus_y) == (400, 90)
+
+    def test_the_wait_keeps_counting_while_the_target_moves(self, prepared: Camera) -> None:
+        prepared.focus_point(100, 50)
+        assert not prepared.scroll_to_point(0.5, 100, 50, target_wait_time = 1.0, follow = True)
+        assert prepared.scroll_to_point(0.6, 130, 50, target_wait_time = 1.0, follow = True)
+
+    def test_a_target_not_yet_reached_is_scrolled_to_not_jumped_to(self, prepared: Camera) -> None:
+        prepared.focus_point(0, 0)
+        prepared.scroll_to_point(0.1, 10_000, 0, follow = True)
+        assert prepared.focus_x == pytest.approx(0.1 * Camera.SCROLL_SPEED, rel = 0.01)
+        assert not prepared.has_arrived
+
+    def test_finishing_a_scroll_leaves_nothing_for_the_next(self, prepared: Camera) -> None:
+        prepared.focus_point(100, 50)
+        assert prepared.scroll_to_point(1.0, 100, 50, target_wait_time = 0.5, follow = True)
+        assert not prepared.has_arrived
+        assert not prepared.scroll_to_point(0.1, 100, 50, target_wait_time = 0.5)
+
+
+class TestFreezeFrame:
+    def test_starting_one_holds_the_frame_just_drawn(self, prepared: Camera, player, window) -> None:
+        prepared.draw({})
+        before = window.copy()
+        prepared.start_freeze_frame(player, 1.0)
+        assert prepared.freeze_frame is not None
+        assert prepared.freeze_frame.target is player
+        assert prepared.freeze_frame.backdrop.get_size() == before.get_size()
+
+    def test_the_panel_is_placed_over_the_target_on_screen(self, prepared: Camera, player) -> None:
+        prepared.offset_x, prepared.offset_y = 50, 20
+        prepared.draw({})
+        prepared.start_freeze_frame(player, 1.0)
+        assert prepared.freeze_frame is not None
+        on_screen = player.rect.move(-50, -20)
+        assert abs(prepared.freeze_frame.centre[0] - on_screen.centerx) <= 2
+        assert abs(prepared.freeze_frame.centre[1] - on_screen.centery) <= 2
+
+    def test_while_held_it_is_drawn_instead_of_the_level(self, prepared: Camera, player, level, monkeypatch) -> None:
+        prepared.draw({})
+        prepared.start_freeze_frame(player, 1.0)
+        drawn = []
+        monkeypatch.setattr(level, "draw", lambda *args: drawn.append(args))
+        prepared.draw({})
+        assert drawn == []

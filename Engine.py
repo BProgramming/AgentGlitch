@@ -248,12 +248,46 @@ def main(
             dtime_offset: float = 0.0
             glitch_timer = 0
             glitches     = None
+            death_frozen = False    # whether this death has had its freeze frame yet
             clock.tick(FPS_TARGET)
 
             # MAIN GAME LOOP: #
             while True:
                 dtime: float = (clock.tick(FPS_TARGET) / 1000) - dtime_offset
                 dtime_offset = 0.0
+
+                # A freeze frame holds the picture and pauses the game (level clock included) until it ends. Only
+                # quitting, controllers coming and going, the music and released keys are dealt with meanwhile.
+                if camera.freeze_frame is not None:
+                    for event in pygame.event.get():
+                        match event.type:
+                            case pygame.QUIT:
+                                controller.save()
+                                controller.quit()
+                            case pygame.JOYDEVICEADDED:
+                                dtime_offset += controller.enable_gamepad(notify=True, device_index=event.device_index)
+                            case pygame.JOYDEVICEREMOVED:
+                                dtime_offset += controller.on_device_removed(event, notify=True)
+                            case pygame.KEYUP | pygame.JOYBUTTONUP:
+                                level.player.stop()
+                            case pygame.USEREVENT:
+                                pygame.mixer.music.play()
+                                if "LOOP" not in controller.music[controller.music_index].stem.upper():
+                                    controller.cycle_music()
+                            case _:
+                                pass
+                    finished   = camera.freeze_frame.update(dtime)
+                    respawning = finished and camera.freeze_frame.target is level.player and level.player.hp <= 0
+                    if not respawning:
+                        if finished:
+                            camera.freeze_frame = None
+                        camera.draw(controller.master_volume, glitches=glitches)
+                        pygame.display.update()
+                        continue
+                    # A death's freeze frame stands in for the respawn wait, and stays on screen until the respawn
+                    # below, so its message is shown over it.
+                    level.player.cooldowns["dead"] = 0.0
+
                 level.time += dtime
 
                 hud.update(dtime)
@@ -298,6 +332,7 @@ def main(
                     break
 
                 if level.player.hp <= 0 and level.player.cooldowns.get("dead") is not None and level.player.cooldowns["dead"] <= 0:
+                    camera.freeze_frame = None    # a death's freeze frame lasts until here (it is still what's on screen)
                     if controller.difficulty >= DifficultyScale.HARDEST:
                         controller.goto_restart = True
                         break
@@ -324,13 +359,41 @@ def main(
                     glitch_timer = 0.1
 
                 camera.draw(controller.master_volume, glitches=glitches)
+
+                # Freeze frames start here, so the picture they hold is the frame just drawn. A dying player gets one
+                # once the death is under way (a crush, once it has flattened them). It lasts DEATH_TIME, the wait before
+                # an ordinary death's respawn, for every death, and the respawn comes as it ends.
+                player = level.player
+                if player.hp > 0:
+                    death_frozen = False
+                elif not death_frozen and player.cooldowns["dead"] > 0 and (player.squish is None or player.squish["done"]):
+                    death_frozen = True
+                    camera.start_freeze_frame(player, Actor.DEATH_TIME)
+                if controller.should_freeze_frame is not None:
+                    if camera.freeze_frame is None:
+                        camera.start_freeze_frame(*controller.should_freeze_frame)
+                    controller.should_freeze_frame = None
+                if camera.freeze_frame is not None:
+                    camera.draw(controller.master_volume)
+
                 pygame.display.update()
 
-                if controller.should_scroll_to_point is not None:
+                scroll = controller.should_scroll_to_point
+                if scroll is not None:
                     camera.focus_player = False
-                    if camera.scroll_to_point(dtime, controller.should_scroll_to_point["coords"][0], controller.should_scroll_to_point["coords"][1], target_wait_time=controller.should_scroll_to_point["time"]):
+                    entity = scroll.get("entity")
+                    if entity is not None and entity.rect is not None:
+                        target_x, target_y = entity.rect.center
+                    elif entity is not None:
+                        target_x, target_y = camera.focus_x, camera.focus_y    # the entity is gone: end here
+                    else:
+                        target_x, target_y = scroll["coords"]
+                    if camera.scroll_to_point(dtime, target_x, target_y, target_wait_time=scroll["time"], follow=entity is not None):
                         camera.focus_player = True
                         controller.should_scroll_to_point = None
+                    if entity is not None and scroll.get("freeze_time") and not scroll.get("frozen") and entity.rect is not None and (camera.has_arrived or controller.should_scroll_to_point is None):
+                        scroll["frozen"] = True
+                        controller.should_freeze_frame = (entity, scroll["freeze_time"])
                 else:
                     camera.scroll_to_player(dtime)
 

@@ -15,6 +15,7 @@ from Block import Block, Hazard
 from NonPlayer import NonPlayer
 from Trigger import (
     AchievementTrigger,
+    CameraToEntityTrigger,
     CameraToPlayerTrigger,
     CameraToPointTrigger,
     ChangeLevelTrigger,
@@ -180,6 +181,40 @@ class TestCameraTriggers:
                         {"ref": 96, "input": {"coords": "2 2"}})
         trigger.collide(player)
         assert controller.should_scroll_to_point == trigger.value
+
+    def test_to_entity_reads_the_dwell_and_freeze_times(self, level, controller) -> None:
+        trigger = _make(CameraToEntityTrigger, level, controller, {"target": "Guard", "time": 2, "freeze_time": 0.75})
+        assert trigger.value == {"target": "Guard", "time": 2.0, "freeze_time": 0.75}
+
+    def test_to_entity_defaults_to_no_dwell_and_no_freeze(self, level, controller) -> None:
+        trigger = _make(CameraToEntityTrigger, level, controller, {"target": "Guard"})
+        assert trigger.value["time"] == 0.0
+        assert trigger.value["freeze_time"] == 0.0
+
+    def test_to_entity_hands_the_entity_itself_to_the_controller(self, level, controller, player, make_enemy) -> None:
+        enemy = make_enemy(name = "Guard 2")
+        _make(CameraToEntityTrigger, level, controller, {"target": "guard", "time": 1, "freeze_time": 0.5}).collide(player)
+        assert controller.should_scroll_to_point == {"entity": enemy, "time": 1.0, "freeze_time": 0.5}
+
+    def test_to_entity_looks_the_target_up_when_it_fires(self, level, controller, player, make_enemy) -> None:
+        trigger = _make(CameraToEntityTrigger, level, controller, {"target": "Guard"})
+        enemy   = make_enemy(name = "Guard")    # e.g. spawned after the level loaded
+        trigger.collide(player)
+        assert controller.should_scroll_to_point["entity"] is enemy
+
+    def test_to_entity_does_nothing_without_a_target(self, level, controller, player) -> None:
+        _make(CameraToEntityTrigger, level, controller, {"target": "Nobody"}).collide(player)
+        _make(CameraToEntityTrigger, level, controller, None).collide(player)
+        assert controller.should_scroll_to_point is None
+
+    def test_to_entity_gives_a_fresh_request_each_time(self, level, controller, player, make_enemy) -> None:
+        make_enemy(name = "Guard")
+        trigger = _make(CameraToEntityTrigger, level, controller, {"target": "Guard"}, fire_once = False)
+        trigger.collide(player)
+        first = controller.should_scroll_to_point
+        first["frozen"] = True
+        trigger.collide(player)
+        assert "frozen" not in controller.should_scroll_to_point
 
 
 # --------------------------------------------------------------------------- #

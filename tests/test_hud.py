@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import pygame
 import pytest
 
@@ -240,3 +242,75 @@ class TestPanelSlide:
         hud.draw("01:23.4")
         assert window.get_at((window.get_width() - 20, 20)).a == 0
         assert window.get_at((window.get_width() - 20, hud.time_capsule.get_height() + 12)).a == 0
+
+
+class TestObjectiveShimmer:
+    @pytest.fixture
+    def shown(self, hud: HUD) -> HUD:
+        """A HUD with its panels already on screen and a fresh objective."""
+        hud.panel_slide = 0.0
+        hud.activate_objective("Find the exit")
+        return hud
+
+    def test_activating_an_objective_starts_the_shimmer(self, shown: HUD) -> None:
+        assert shown.objective_shimmer == 0.0
+
+    def test_the_band_crosses_at_the_set_time_per_1000_px(self, shown: HUD, monkeypatch) -> None:
+        for seconds in (HUD.SHIMMER_SECONDS_PER_1000PX, 2.0):
+            monkeypatch.setattr(HUD, "SHIMMER_SECONDS_PER_1000PX", seconds)
+            shown.activate_objective("Find the exit")
+            duration = seconds * shown.__shimmer_distance__() / 1000  # noqa: SLF001
+            shown.update(duration * 0.95)
+            assert shown.objective_shimmer is not None
+            shown.update(duration * 0.1)
+            assert shown.objective_shimmer is None
+
+    def test_the_band_crosses_the_whole_capsule(self, shown: HUD) -> None:
+        assert shown.objective_capsule is not None and shown.shimmer_band is not None
+        assert shown.__shimmer_distance__() == shown.objective_capsule.get_width() + shown.shimmer_band.get_width()  # noqa: SLF001
+
+    def test_the_band_leans_at_the_set_angle(self, shown: HUD) -> None:
+        band = shown.shimmer_band
+        assert band is not None
+        height = band.get_height()
+
+        def brightest(y: int) -> int:
+            return max(range(band.get_width()), key = lambda x: band.get_at((x, y)).a)
+
+        lean = brightest(0) - brightest(height - 1)
+        assert lean == pytest.approx(height * math.tan(math.radians(HUD.SHIMMER_ANGLE)), abs = 2)
+
+    def test_the_shimmer_waits_until_the_panels_are_on_screen(self, player, window: pygame.Surface) -> None:
+        hud = HUD(player, window, panels_visible = False)
+        hud.activate_objective("Find the exit")
+        for _ in range(60):
+            hud.update(1 / 60)
+        assert hud.objective_shimmer == 0.0
+        hud.toggle_panels()
+        for _ in range(120):
+            hud.update(1 / 60)
+        assert hud.objective_shimmer is None
+
+    def test_the_band_brightens_the_capsule_where_it_is(self, shown: HUD, window: pygame.Surface) -> None:
+        capsule = shown.objective_capsule
+        assert capsule is not None and shown.shimmer_band is not None
+        x = window.get_width() - (capsule.get_width() - 1) + capsule.get_width() // 4
+        y = shown.time_capsule.get_height() + 7 + capsule.get_height() // 2
+        shown.objective_shimmer = None
+        shown.draw("01:23.4")
+        plain = window.get_at((x, y))
+        # Put the band's bright centre line over (x, y), half-way up the capsule.
+        offset = x - (window.get_width() - (capsule.get_width() - 1))
+        slant  = shown.shimmer_band.get_width() - HUD.SHIMMER_WIDTH
+        shown.objective_shimmer = float(offset + shown.shimmer_band.get_width() - HUD.SHIMMER_WIDTH // 2 - slant // 2)
+        window.fill((0, 0, 0, 0))
+        shown.draw("01:23.4")
+        lit = window.get_at((x, y))
+        assert sum(lit[:3]) > sum(plain[:3])
+
+    def test_the_band_stays_inside_the_capsule(self, shown: HUD, window: pygame.Surface) -> None:
+        capsule = shown.objective_capsule
+        assert capsule is not None
+        shown.objective_shimmer = shown.__shimmer_distance__() / 2  # noqa: SLF001
+        shown.draw("01:23.4")
+        assert window.get_at((window.get_width() - 20, shown.time_capsule.get_height() + 7 + capsule.get_height() + 2)).a == 0
