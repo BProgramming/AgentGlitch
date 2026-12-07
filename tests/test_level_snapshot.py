@@ -523,6 +523,52 @@ class TestUpdateRevertPoint:
         make_enemy().alert_state = NPCAlertState.SEARCH
         assert level.update_revert_point(1.0, (10_000, 10_000), 2000)
 
+    @pytest.fixture
+    def make_elevator(self, level, controller, image_master, block_audios, safe_player):
+        """Factory: a lift over the player's safe spot, from `top` px above their head down to `bottom`."""
+
+        def _make(top: int, bottom: int, speed: float = 200, **kwargs) -> MovingBlock:
+            size, x = level.block_size, safe_player.cached_x
+            y_top = safe_player.cached_y - size - top
+            block = MovingBlock(level, controller, x, y_top, size, size, image_master, block_audios, False,
+                                speed = speed, path = [PathPoint(x, y_top), PathPoint(x, safe_player.cached_y - size + bottom)], **kwargs)
+            level.blocks.append(block)
+            level.dynamic_blocks.append(block)
+            return block
+
+        return _make
+
+    def test_no_point_is_taken_under_a_lift_about_to_crush_the_player(self, level, safe_player, make_elevator) -> None:
+        make_elevator(top = 100, bottom = safe_player.rect.height, speed = 200)
+        assert level.is_in_crush_path()
+        assert not level.update_revert_point(1.0)
+
+    def test_a_lift_too_far_off_to_arrive_in_time_does_not_count(self, level, safe_player, make_elevator) -> None:
+        make_elevator(top = round(200 * Level.REVERT_CRUSH_HORIZON) + 50, bottom = safe_player.rect.height, speed = 200)
+        assert level.update_revert_point(1.0)
+
+    def test_a_lift_waiting_out_the_horizon_does_not_count(self, level, safe_player, make_elevator) -> None:
+        make_elevator(top = 10, bottom = safe_player.rect.height).cooldowns["wait"] = Level.REVERT_CRUSH_HORIZON + 0.1
+        assert level.update_revert_point(1.0)
+
+    def test_a_lift_that_stops_above_the_player_does_not_count(self, level, safe_player, make_elevator) -> None:
+        make_elevator(top = 100, bottom = 0)
+        assert level.update_revert_point(1.0)
+
+    def test_a_disabled_or_held_lift_does_not_count(self, level, safe_player, make_elevator) -> None:
+        make_elevator(top = 10, bottom = safe_player.rect.height, is_enabled = False)
+        make_elevator(top = 10, bottom = safe_player.rect.height, hold_for_collision = True)
+        assert level.update_revert_point(1.0)
+
+    @pytest.mark.parametrize(("stop_time", "crushes"), [(0.5, True), (Level.REVERT_CRUSH_HORIZON, False)])
+    def test_a_lift_heading_away_counts_if_it_comes_back_in_time(self, level, safe_player, make_elevator, monkeypatch, stop_time, crushes) -> None:
+        monkeypatch.setattr(MovingBlock, "PATH_STOP_TIME", stop_time)
+        lift = make_elevator(top = 30, bottom = safe_player.rect.height, speed = 1000)
+        lift.patrol_path[0].wait = True
+        lift.patrol_path_index   = 0     # heading up, away from the player, to wait at the top before coming down
+        lift.rect.y             += 20
+        assert level.is_in_crush_path() is crushes
+
     def test_a_dead_or_friendly_enemy_does_not_count(self, level, safe_player, make_enemy) -> None:
         dead, friendly = make_enemy(), make_enemy(is_hostile = False)
         dead.alert_state = friendly.alert_state = NPCAlertState.PURSUE

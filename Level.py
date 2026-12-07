@@ -6,6 +6,7 @@ from Block import (
     Block,
     Hazard,
     FallingHazard,
+    MovingBlock,
 )
 from Cinematic import CinematicsManager
 from NonPlayer import NonPlayer, NPCAlertState
@@ -36,6 +37,7 @@ if TYPE_CHECKING:
 class Level:
     BLOCK_SIZE = 96
     REVERT_SNAPSHOT_INTERVAL: float = 0.5    # seconds between revert points, at least, while the player moves
+    REVERT_CRUSH_HORIZON:     float = 1.0    # seconds ahead a moving block's path must stay clear of a revert point
 
     def __init__(
             self:           Level,
@@ -213,8 +215,9 @@ class Level:
 
         Called once a frame, after the entities have moved. A revert point is taken at most every
         REVERT_SNAPSHOT_INTERVAL seconds, only on a frame the player stood somewhere safe (so the level and their spot
-        match), and not while an enemy is hunting them, so they never respawn with one on top of them. Enemies only
-        count within active_range of focus, where the engine still runs them: one out there is frozen as it was.
+        match), not while an enemy is hunting them, so they never respawn with one on top of them, and not while a
+        moving block is about to crush them (see is_in_crush_path()). Enemies only count within active_range of focus,
+        where the engine still runs them: one out there is frozen as it was.
         """
         self.time_since_snapshot += dtime
         if self.time_since_snapshot < Level.REVERT_SNAPSHOT_INTERVAL or not self.player.cached_this_frame or self.player.hp <= 0:
@@ -225,8 +228,29 @@ class Level:
             if (enemy.is_hostile and enemy.hp > 0 and enemy.rect and enemy.alert_state in (NPCAlertState.SEARCH, NPCAlertState.PURSUE)
                     and (focus is None or active_range is None or ((enemy.rect.centerx - focus[0]) ** 2 + (enemy.rect.centery - focus[1]) ** 2) < active_range ** 2)):
                 return False
+        if self.is_in_crush_path():
+            return False
         self.take_snapshot()
         return True
+
+    def is_in_crush_path(
+            self: Level,
+    ) -> bool:
+        """Return whether a moving block or door will pass through the player's safe spot within REVERT_CRUSH_HORIZON.
+
+        A revert point taken there respawns the player under a descending lift (or in a closing doorway), which
+        crushes them again, every time they revert.
+        """
+        if not self.player.rect:
+            return False
+        spot    = pygame.Rect(self.player.cached_x, self.player.cached_y, self.player.rect.width, self.player.rect.height)
+        movers  = [ent for ent in self.dynamic_blocks if isinstance(ent, MovingBlock)]
+        movers += [door for column in self.doors.values() for door in column]
+        return any(
+            mover.is_blocking and spot.colliderect(area)
+            for mover in movers
+            for area in mover.path_ahead(Level.REVERT_CRUSH_HORIZON)
+        )
 
     def revert(
             self: Level,
