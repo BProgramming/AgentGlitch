@@ -1463,3 +1463,88 @@ def test_movement_state_str_is_the_name_used_for_sprite_lookups() -> None:
     # `f"{state}_{facing}"` is the sprite key, so this must stay the bare name.
     assert str(MovementState.DOUBLE_JUMP_ATTACK) == "DOUBLE_JUMP_ATTACK"
     assert math.isclose(Actor.ANIMATION_DELAY, 0.05)
+
+
+# --------------------------------------------------------------------------- #
+# hazards in the floor
+# --------------------------------------------------------------------------- #
+class TestFloorHazards:
+    """A hazard set into the floor hurts whether the player lands on it or walks onto it."""
+
+    @pytest.fixture
+    def floor_hazard(self, level, floor, make_hazard):
+        """Factory: replace floor block 4 with a hazard, its top level with the rest of the floor."""
+
+        def _make(hit_sides: str = "U"):
+            row = len(level.static_blocks) - 1
+            level.static_blocks[row][4] = None
+            hazard = make_hazard(col = 4, row = row, hit_sides = hit_sides)
+            assert hazard.rect.top == floor[0].rect.top
+            return hazard
+
+        return _make
+
+    @staticmethod
+    def _walk_right_onto(player, hazard, floor) -> None:
+        """Stand the player on floor block 2, then walk right until they are over the hazard's middle."""
+        player.rect.bottom  = floor[2].rect.top
+        player.rect.centerx = floor[2].rect.centerx
+        for _ in range(10):
+            player.loop(1 / 60)
+        for _ in range(240):
+            player.move_right()
+            player.loop(1 / 60)
+            if player.rect.centerx >= hazard.rect.centerx or player.hp < player.max_hp:
+                break
+
+    @staticmethod
+    def _count_hits(player, monkeypatch) -> list:
+        hits = []
+        original = type(player).get_hit
+        monkeypatch.setattr(type(player), "get_hit", lambda self, ent: hits.append(ent) or original(self, ent))
+        return hits
+
+    def test_walking_onto_a_floor_hazard_hurts(self, player, floor, floor_hazard) -> None:
+        hazard = floor_hazard()
+        self._walk_right_onto(player, hazard, floor)
+        assert player.hp < player.max_hp
+        assert player.rect.bottom == hazard.rect.top    # never sank into it: hurt from standing on it
+
+    def test_landing_on_a_floor_hazard_hurts_once(self, player, floor, floor_hazard, monkeypatch) -> None:
+        hazard = floor_hazard()
+        hits = self._count_hits(player, monkeypatch)
+        player.rect.bottom  = hazard.rect.top - 100
+        player.rect.centerx = hazard.rect.centerx
+        for _ in range(90):
+            player.loop(1 / 60)
+            if hits:
+                break
+        player.loop(1 / 60)
+        assert hits == [hazard]
+
+    def test_a_hazard_that_does_not_hurt_from_above_is_safe_to_walk_on(self, player, floor, floor_hazard) -> None:
+        hazard = floor_hazard(hit_sides = "LRD")
+        self._walk_right_onto(player, hazard, floor)
+        assert player.rect.centerx >= hazard.rect.centerx
+        assert player.hp == player.max_hp
+
+    def test_standing_beside_a_floor_hazard_is_safe(self, player, floor, floor_hazard) -> None:
+        hazard = floor_hazard()
+        player.rect.bottom = floor[3].rect.top
+        player.rect.right  = hazard.rect.left + player.rect.width // 4 - 1    # feet just short of its edge
+        for _ in range(30):
+            player.loop(1 / 60)
+        assert player.hp == player.max_hp
+
+    def test_resting_over_transparent_pixels_of_a_hazard_is_safe(self, player, floor, floor_hazard) -> None:
+        hazard = floor_hazard()
+        sprite = pygame.Surface(hazard.rect.size, pygame.SRCALPHA)
+        sprite.fill((255, 0, 0, 255), pygame.Rect(0, 20, hazard.rect.width, hazard.rect.height - 20))    # top 20 px clear
+        hazard.sprites = [sprite]
+        hazard.update_sprite()
+        hazard.update_geo()
+        player.rect.bottom  = hazard.rect.top
+        player.rect.centerx = hazard.rect.centerx
+        player.get_collisions()
+        assert hazard in player.ground_blocks
+        assert player.hp == player.max_hp

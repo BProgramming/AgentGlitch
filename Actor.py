@@ -709,6 +709,11 @@ class Actor(Entity):
                     if rect.bottom != ent_rect.top: # noqa
                         rect.bottom = ent_rect.top # noqa
 
+                    # Standing on a hazard hurts as landing on it does. Walking onto one from level floor never sinks
+                    # into it, so the overlap check above (which catches a landing) never sees it.
+                    if isinstance(ent, Hazard) and ent.is_attacking and "U" in ent.hit_sides and self.cooldowns["get_hit"] <= 0 and self.__is_on_pixels__(rect, ent):
+                        dtime_offset += self.get_hit(ent)
+
         if self == self.level.player and self.hp > 0:
             dtime_offset += self.__resolve_squish__(rect)
 
@@ -723,6 +728,20 @@ class Actor(Entity):
                 self.wall_side       = None
 
         return dtime_offset
+
+    def __is_on_pixels__(
+            self: Actor,
+            rect: pygame.Rect,
+            ent:  Entity,
+    ) -> bool:
+        """Whether the actor's visible pixels rest on the entity's: they would overlap if the actor were 1 px lower.
+
+        Judged on pixels, as a landing is (see get_collisions()), so feet over a transparent corner don't count.
+        Without both masks to go on, resting on the rect is enough.
+        """
+        if self.mask is None or ent.mask is None or ent.rect is None or self.mask.get_size() != rect.size:
+            return True
+        return ent.mask.overlap(self.mask, (rect.x - ent.rect.x, rect.y + 1 - ent.rect.y)) is not None
 
     def touching_wall(
             self: Actor,
