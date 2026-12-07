@@ -1,5 +1,6 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING
+import math
 import pygame
 from Helpers import (
     handle_exception,
@@ -18,6 +19,12 @@ if TYPE_CHECKING:
 
 class HUD:
     PANEL_SLIDE_RATE: float = 10.0  # Higher is snappier; the panels cover ~63% of the remaining distance every 1/RATE seconds.
+    # A new objective's capsule gets a shimmer: a soft, slanted band of light sweeping across it from left to right.
+    SHIMMER_SECONDS_PER_1000PX: float = 0.5     # how long the band takes to travel 1000 px (lower is faster)
+    SHIMMER_ANGLE:              float = 30.0    # degrees the band leans from vertical, top edge ahead
+    SHIMMER_WIDTH:              int   = 48      # px across the band, measured horizontally
+    SHIMMER_ALPHA:              int   = 150     # opacity at the band's bright centre line (0-255)
+    SHIMMER_SHOW_SLIDE:         float = 0.05    # the shimmer waits until the panels are at least this far on screen
 
     def __init__(
             self:           HUD,
@@ -67,6 +74,9 @@ class HUD:
         self.time_display:         list[pygame.Surface | None] = [self.time_characters["0"], self.time_characters["0"], self.time_characters["COLON"], self.time_characters["0"], self.time_characters["0"], self.time_characters["DECIMAL"], self.time_characters["0"], self.time_characters["0"], self.time_characters["0"]]  # noqa
         self.time_capsule:         pygame.Surface        = self.__make_capsule__(self.retro, (5 * self.time_num_icon_width) + (2 * self.time_punc_icon_width) + ((self.time_characters["0"].get_height() + 4) / 2) + 20, self.time_characters["0"].get_height() + 4)  # noqa
         self.objective_capsule:    pygame.Surface | None = None
+        self.objective_shimmer:    float | None          = None    # px the band has travelled, None when not running
+        self.shimmer_band:         pygame.Surface | None = None
+        self.shimmer_mask:         pygame.Surface | None = None    # the capsule's shape, to clip the band to
         # The timer and objective panels start fully off the right edge and slide in (or stay out) according to
         # panels_visible. panel_slide is the hidden fraction: 0.0 is fully on screen, 1.0 is fully off the right edge.
         self.panels_visible:       bool                  = panels_visible
@@ -126,12 +136,16 @@ class HUD:
             self:  HUD,
             dtime: float,
     ) -> None:
-        """Advance HUD animations by dtime seconds (currently the timer/objective panel slide)."""
+        """Advance HUD animations by dtime seconds: the timer/objective panel slide and the objective shimmer."""
         target = 0.0 if self.panels_visible else 1.0
         if self.panel_slide != target:
             self.panel_slide += (target - self.panel_slide) * min(1.0, dtime * HUD.PANEL_SLIDE_RATE)
             if abs(target - self.panel_slide) < 0.001:
                 self.panel_slide = target
+        if self.objective_shimmer is not None and self.panel_slide <= HUD.SHIMMER_SHOW_SLIDE:
+            self.objective_shimmer += dtime * 1000 / HUD.SHIMMER_SECONDS_PER_1000PX
+            if self.objective_shimmer >= self.__shimmer_distance__():
+                self.objective_shimmer = None
         return None
 
     @property
@@ -159,6 +173,52 @@ class HUD:
         self.objective = pygame.font.SysFont("courier", 32).render(text, True, text_colour)
         if self.objective:
             self.objective_capsule = self.__make_capsule__(self.retro, self.objective.get_width() + ((self.objective.get_height() + 4) // 2) + 20, self.objective.get_height() + 4)
+            self.__start_shimmer__()
+        return None
+
+    def __start_shimmer__(
+            self: HUD,
+    ) -> None:
+        """Build the shimmer band and clipping mask for the current objective capsule, and start the band moving.
+
+        The band starts just off the capsule's left edge; it runs as soon as the panels are on screen (see update()).
+        """
+        if not self.objective_capsule:
+            return None
+        height = self.objective_capsule.get_height()
+        slant  = round(height * math.tan(math.radians(HUD.SHIMMER_ANGLE)))
+        colour = RETRO_WHITE if self.retro else NORMAL_WHITE
+        band   = pygame.Surface((HUD.SHIMMER_WIDTH + slant, height), pygame.SRCALPHA)
+        for i in range(HUD.SHIMMER_WIDTH):    # brightest along the centre line, fading out to both edges
+            alpha = round(HUD.SHIMMER_ALPHA * (1 - abs((2 * i + 1) / HUD.SHIMMER_WIDTH - 1)))
+            pygame.draw.line(band, (colour[0], colour[1], colour[2], alpha), (i, height - 1), (i + slant, 0))
+        mask = self.objective_capsule.copy()
+        mask.fill((255, 255, 255, 0), special_flags = pygame.BLEND_RGBA_MAX)    # white, keeping the capsule's alpha
+        self.shimmer_band      = band
+        self.shimmer_mask      = mask
+        self.objective_shimmer = 0.0
+        return None
+
+    def __shimmer_distance__(
+            self: HUD,
+    ) -> float:
+        """How far the band travels: from wholly off the capsule's left edge to wholly off its right edge."""
+        if not self.objective_capsule or not self.shimmer_band:
+            return 0.0
+        return float(self.objective_capsule.get_width() + self.shimmer_band.get_width())
+
+    def __draw_shimmer__(
+            self: HUD,
+            x:    int,
+            y:    int,
+    ) -> None:
+        """Draw the shimmer band over the objective capsule at (x, y), clipped to the capsule's shape."""
+        if self.objective_shimmer is None or not self.objective_capsule or not self.shimmer_band or not self.shimmer_mask:
+            return None
+        layer = pygame.Surface(self.objective_capsule.get_size(), pygame.SRCALPHA)
+        layer.blit(self.shimmer_band, (round(self.objective_shimmer) - self.shimmer_band.get_width(), 0))
+        layer.blit(self.shimmer_mask, (0, 0), special_flags = pygame.BLEND_RGBA_MIN)
+        self.win.blit(layer, (x, y))
         return None
 
     def __draw_objective__(
@@ -170,6 +230,8 @@ class HUD:
             if self.objective_capsule:
                 self.win.blit(self.objective_capsule, (self.win.get_width() - (self.objective_capsule.get_width() - 1) + slide, self.time_capsule.get_height() + 7))
             self.win.blit(self.objective, (self.win.get_width() - (self.objective.get_width() + 9) + slide, self.time_capsule.get_height() + 9))
+            if self.objective_capsule:
+                self.__draw_shimmer__(self.win.get_width() - (self.objective_capsule.get_width() - 1) + slide, self.time_capsule.get_height() + 7)
         return None
 
     @staticmethod
