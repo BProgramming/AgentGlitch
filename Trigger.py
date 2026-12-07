@@ -227,6 +227,61 @@ class CameraToPointTrigger(Trigger):
             return time.perf_counter() - start
 
 
+class CameraToEntityTrigger(Trigger):
+    def __init__(
+            self:       CameraToEntityTrigger,
+            level:      Level,
+            controller: Controller,
+            x:          float,
+            y:          float,
+            width:      float,
+            height:     float,
+            value:      Any,
+            fire_once:  bool = True,
+            name:       str  = "CameraToEntityTrigger",
+    ) -> None:
+        """Initialize a trigger that scrolls the camera to an entity, optionally holding a freeze frame on arrival."""
+        super().__init__(level, controller, x, y, width, height, value, fire_once = fire_once, name = name)
+
+    def __load_input__(
+            self:  CameraToEntityTrigger,
+            value: dict | None,
+    ) -> dict[str, Any]:
+        """Read the target entity's name, the dwell time, and the freeze frame's length (0 for none)."""
+        value = value or {}
+        return {
+            "target":      str(value.get("target") or ""),
+            "time":        float(value.get("time") or 0.0),
+            "freeze_time": float(value.get("freeze_time") or 0.0),
+        }
+
+    def find_target(
+            self: CameraToEntityTrigger,
+    ) -> Entity | None:
+        """The level entity the camera goes to: the first whose name starts with the target name (as PropertyTrigger
+        matches), so it is found when fired, including one spawned since the level loaded."""
+        name = self.value["target"].casefold()
+        if not name:
+            return None
+        return next((ent for ent in self.level.entities if ent.name.casefold().startswith(name) and ent.rect is not None), None)
+
+    def collide(
+            self: CameraToEntityTrigger,
+            ent:  Entity | None,
+    ) -> float:
+        """Set the camera to scroll to the target entity and follow it, returning the frame-time offset."""
+        if self.fire_once and self.has_fired:
+            return 0.0
+        else:
+            start          = time.perf_counter()
+            self.has_fired = True
+            target         = self.find_target()
+            if target is not None:
+                # A fresh dict each time: the engine marks it once the freeze frame has been shown.
+                self.controller.should_scroll_to_point = {"entity": target, "time": self.value["time"], "freeze_time": self.value["freeze_time"]}
+            return time.perf_counter() - start
+
+
 class ChangeLevelTrigger(Trigger):
     def __init__(
             self:       ChangeLevelTrigger,

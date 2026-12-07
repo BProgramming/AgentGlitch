@@ -24,6 +24,7 @@ from Objective import Objective
 from Player import Player
 from Trigger import (
     AchievementTrigger,
+    CameraToEntityTrigger,
     CameraToPlayerTrigger,
     ChangeLevelTrigger,
     CinematicTrigger,
@@ -161,6 +162,8 @@ class TestBuildEntity:
     @pytest.mark.parametrize("entity_type, expected, data", [
         ("ACHIEVEMENTTRIGGER",   AchievementTrigger,    {"width": 1, "height": 1, "input": "ACH"}),
         ("CAMERATOPLAYERTRIGGER", CameraToPlayerTrigger, {"width": 1, "height": 1, "input": None}),
+        ("CAMERATOENTITYTRIGGER", CameraToEntityTrigger, {"width": 1, "height": 1,
+                                                          "input": {"target": "Guard", "time": 1, "freeze_time": 0.5}}),
         ("CINEMATICTRIGGER",     CinematicTrigger,      {"width": 1, "height": 1, "input": "intro"}),
         ("PROPERTYTRIGGER",      PropertyTrigger,       {"width": 1, "height": 1, "input": None}),
         ("REVERTTRIGGER",        RevertTrigger,         {"width": 1, "height": 1, "input": None}),

@@ -5,9 +5,11 @@ import time
 from Helpers import ASSETS_FOLDER, image_to_retro
 from Level import Level
 from HUD import HUD
+from FreezeFrame import FreezeFrame
 
 if TYPE_CHECKING:
     from Controller import Controller
+    from Entity import Entity
 
 
 class Camera:
@@ -32,6 +34,8 @@ class Camera:
         self.focus_x:       float                 = 0.0
         self.focus_y:       float                 = 0.0
         self.scroll_wait_time: float              = 0.0
+        self.is_following:  bool                  = False    # locked onto a moving scroll target (see scroll_to_point())
+        self.freeze_frame:  FreezeFrame | None    = None     # the held picture shown instead of the level, while set
         self.offset_x:      float                 = 0.0
         self.offset_y:      float                 = 0.0
         self.bg_tileset:    list                  = []
@@ -81,10 +85,21 @@ class Camera:
             target_x:         float,
             target_y:         float,
             target_wait_time: float = 0.0,
+            follow:           bool  = False,
     ) -> bool:
-        """Scroll the focus toward a target point and report once it has arrived there."""
+        """Scroll the focus toward a target point and report once it has arrived and waited target_wait_time there.
+
+        With follow, the target is a moving entity's centre: once the focus reaches it, it stays locked on, moving
+        with the target each frame, and the wait goes on counting (without follow, a target that moved would restart
+        both the scroll and the wait). Use has_arrived to tell whether the focus has got there yet.
+        """
         arrived = bool(self.focus_x == target_x and self.focus_y == target_y)
+        if follow and self.is_following and not arrived:
+            self.focus_x, self.focus_y = target_x, target_y
+            self.__update_offset__()
+            arrived = True
         if arrived:
+            self.is_following      = follow
             self.scroll_wait_time += dtime
         else:
             self.scroll_wait_time = 0
@@ -107,7 +122,42 @@ class Camera:
                 self.focus_y = target_y
 
             self.__update_offset__()
-        return bool(arrived and self.scroll_wait_time >= target_wait_time)
+        done = bool(arrived and self.scroll_wait_time >= target_wait_time)
+        if done:
+            self.end_scroll()
+        return done
+
+    @property
+    def has_arrived(
+            self: Camera,
+    ) -> bool:
+        """Whether the current scroll has reached its target (and is waiting there)."""
+        return self.scroll_wait_time > 0 or self.is_following
+
+    def end_scroll(
+            self: Camera,
+    ) -> None:
+        """Forget the current scroll's progress, so the next one starts fresh."""
+        self.scroll_wait_time = 0.0
+        self.is_following     = False
+        return None
+
+    def start_freeze_frame(
+            self:     Camera,
+            target:   Entity,
+            duration: float,
+    ) -> None:
+        """Hold what is on screen now as a comic-book freeze frame around the target, for duration seconds.
+
+        Call it after draw(), so the held picture is the frame just drawn. Until it finishes, draw() shows it in
+        place of the level, and the engine pauses the game (see FreezeFrame).
+        """
+        focus = None
+        if target.rect is not None:
+            jitter_x, jitter_y = self.level.view_jitter if self.level else (0, 0)
+            focus = target.rect.move(-round(self.offset_x + jitter_x), -round(self.offset_y + jitter_y))
+        self.freeze_frame = FreezeFrame(self.win.copy(), focus, duration, target = target, retro = bool(self.level and self.level.retro))
+        return None
 
     def __update_offset__(
             self: Camera,
@@ -166,7 +216,11 @@ class Camera:
             master_volume: dict[str, float],
             glitches:      list | None = None,
     ) -> None:
-        """Draw the background, level, foreground, HUD, and any glitch overlays."""
+        """Draw the background, level, foreground, HUD, and any glitch overlays (or the freeze frame, if one is held)."""
+        if self.freeze_frame is not None:
+            self.freeze_frame.draw(self.win)
+            return None
+
         # Particle effects can nudge the whole picture (e.g. film gate weave); the HUD and glitches stay put.
         jitter_x, jitter_y = self.level.view_jitter if self.level else (0, 0)
         offset_x, offset_y = self.offset_x + jitter_x, self.offset_y + jitter_y

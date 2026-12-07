@@ -30,6 +30,7 @@ from Trigger import (
     SwapLevelTrigger,
     CameraToPointTrigger,
     CameraToPlayerTrigger,
+    CameraToEntityTrigger,
     DiscordStatusTrigger,
 )
 from Entity import Entity
@@ -147,6 +148,9 @@ def build_entity(
         case "CAMERATOPLAYERTRIGGER": # noqa
             packed_input = (None if data.get("input") is None else data["input"])
             return CameraToPlayerTrigger(level, controller, j * block_size, (i - (data["height"] - 1)) * block_size, data["width"] * block_size, data["height"] * block_size, packed_input, fire_once=(True if data.get("fire_once") is None else data["fire_once"]), name=name)
+        case "CAMERATOENTITYTRIGGER": # noqa
+            packed_input = (None if data.get("input") is None else data["input"])
+            return CameraToEntityTrigger(level, controller, j * block_size, (i - (data["height"] - 1)) * block_size, data["width"] * block_size, data["height"] * block_size, packed_input, fire_once=(True if data.get("fire_once") is None else data["fire_once"]), name=name)
         case "DISCORDSTATUSTRIGGER": # noqa
             packed_input = (None if data.get("input") is None else data["input"])
             return DiscordStatusTrigger(level, controller, j * block_size, (i - (data["height"] - 1)) * block_size, data["width"] * block_size, data["height"] * block_size, packed_input, fire_once=(True if data.get("fire_once") is None else data["fire_once"]), name=name)
