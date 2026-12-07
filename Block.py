@@ -329,16 +329,57 @@ class MovingBlock(Block):
             self: MovingBlock,
     ) -> None:
         """Advance the path index, reversing direction at either end of the path."""
-        if self.patrol_path:
-            if self.patrol_path_index < 0:
-                self.patrol_path_index -= 1
-            elif self.patrol_path_index >= 0:
-                self.patrol_path_index += 1
-            if self.patrol_path_index >= len(self.patrol_path) - 1:
-                self.patrol_path_index = -1
-            elif self.patrol_path_index <= -len(self.patrol_path):
-                self.patrol_path_index = 0
+        self.patrol_path_index = self.__next_patrol_index__(self.patrol_path_index)
         return None
+
+    def __next_patrol_index__(
+            self:  MovingBlock,
+            index: int,
+    ) -> int:
+        """The path index after `index`: forward (0, 1, ...) until the end, then back (-1, -2, ...) to the start."""
+        if self.patrol_path:
+            index = index - 1 if index < 0 else index + 1
+            if index >= len(self.patrol_path) - 1:
+                index = -1
+            elif index <= -len(self.patrol_path):
+                index = 0
+        return index
+
+    def path_ahead(
+            self:    MovingBlock,
+            horizon: float,
+    ) -> list[pygame.Rect]:
+        """The ground the block will cover in the next `horizon` seconds of its path, waits at waypoints included.
+
+        One rect per leg, spanning the block from where the leg starts to where it ends, or to where the block will
+        be when time runs out. A disabled or held block isn't going anywhere yet, so it covers only where it is.
+        Slowed time is ignored, so this errs toward too much ground, never too little.
+        """
+        if self.rect is None:
+            return []
+        covered = [self.rect.copy()]
+        speed   = float(abs(self.speed))
+        if not self.is_enabled or self.hold or not self.patrol_path or speed == 0:
+            return covered
+        budget = horizon - max(self.cooldowns["wait"], 0.0)
+        index  = self.patrol_path_index
+        x, y   = float(self.rect.x), float(self.rect.y)
+        for _ in range(2 * len(self.patrol_path)):    # there and back again covers everywhere it can reach
+            if budget <= 0:
+                break
+            point  = self.patrol_path[index]
+            dx, dy = point.x - x, point.y - y
+            reach  = speed * budget                   # each axis moves at full speed on its own (see patrol())
+            end_x  = x + math.copysign(min(abs(dx), reach), dx)
+            end_y  = y + math.copysign(min(abs(dy), reach), dy)
+            start  = pygame.Rect(round(x), round(y), self.rect.width, self.rect.height)
+            covered.append(start.union(start.move(round(end_x - x), round(end_y - y))))
+            budget -= max(abs(dx), abs(dy)) / speed
+            if point.wait:
+                budget -= MovingBlock.PATH_STOP_TIME
+            index = self.__next_patrol_index__(index)
+            x, y  = end_x, end_y
+        return covered
 
     def patrol(
             self:  MovingBlock,
