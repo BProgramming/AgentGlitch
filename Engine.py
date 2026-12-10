@@ -271,11 +271,10 @@ def main(
                             case pygame.KEYUP | pygame.JOYBUTTONUP:
                                 level.player.stop()
                             case pygame.USEREVENT:
-                                pygame.mixer.music.play()
-                                if "LOOP" not in controller.music[controller.music_index].stem.upper():
-                                    controller.cycle_music()
+                                controller.handle_music_end()
                             case _:
                                 pass
+                    controller.keep_music_playing()    # after the events, so it never acts on an end event still waiting
                     finished   = camera.freeze_frame.update(dtime)
                     respawning = finished and camera.freeze_frame.target is level.player and level.player.hp <= 0
                     if not respawning:
@@ -322,11 +321,12 @@ def main(
                         case pygame.JOYBUTTONUP:
                             level.player.stop()
                         case pygame.USEREVENT:
-                            pygame.mixer.music.play()
-                            if "LOOP" not in controller.music[controller.music_index].stem.upper():
-                                controller.cycle_music()
+                            controller.handle_music_end()
                         case _:
                             pass
+                # A lost music end event (see Controller.handle_music_end()) leaves the music stopped: start it again.
+                # After the events, so it never acts on an end event still waiting to be handled.
+                controller.keep_music_playing()
                 dtime_offset += controller.handle_continuous_input()
                 if (controller.goto_load and (GAME_DATA_FOLDER / "save.p").is_file()) or controller.goto_main or controller.goto_restart or (controller.next_level is not None):
                     break
@@ -430,6 +430,8 @@ def main(
             if controller.music is not None:
                 pygame.mixer.music.fadeout(1000)
                 pygame.mixer.music.unload()
+            controller.music       = None    # the next level starts with no playlist until it sets its own
+            controller.music_index = 0
 
             controller.should_store_steam_stats = bool(controller.should_store_steam_stats or level.award_achievements(controller.steamworks))
 

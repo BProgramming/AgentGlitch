@@ -8,6 +8,8 @@ is exercised directly.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pygame
 import pytest
 
@@ -281,6 +283,151 @@ class TestMusic:
                                                    real_controller: Controller) -> None:
         real_controller.cycle_music()
         assert real_controller.music_index == 0
+
+
+class TestMusicKeepsPlaying:
+    """A lost music end event used to stop the level music for good (LEVEL3, after a few minutes)."""
+
+    @pytest.fixture
+    def mixer(self, monkeypatch: pytest.MonkeyPatch) -> dict:
+        """Stand in for pygame.mixer.music, recording what was played, loaded and queued."""
+        state: dict = {"busy": True, "loaded": True, "plays": [], "loads": [], "queued": []}
+
+        def play(loops: int = 0, *args, **kwargs) -> None:
+            if not state["loaded"]:
+                raise pygame.error("music not loaded")
+            state["plays"].append(loops)
+            state["busy"] = True
+
+        def load(path) -> None:
+            state["loads"].append(path)
+            state["loaded"] = True
+
+        monkeypatch.setattr(pygame.mixer.music, "get_busy", lambda: state["busy"])
+        monkeypatch.setattr(pygame.mixer.music, "play", play)
+        monkeypatch.setattr(pygame.mixer.music, "load", load)
+        monkeypatch.setattr(pygame.mixer.music, "queue", lambda path, *a, **k: state["queued"].append(path))
+        return state
+
+    @pytest.fixture
+    def playlist(self, real_controller: Controller, wired_level: StubLevel) -> list[Path]:
+        wired_level.music = [Path("upbeat_mission_intro.mp3"), Path("upbeat_mission_loop.mp3")]
+        real_controller.music = wired_level.music
+        return wired_level.music
+
+    @pytest.mark.parametrize("track, looping", [
+        (Path("Music/upbeat_mission_loop.mp3"), True),
+        ("sneaky_bass_LOOP.mp3",                True),
+        (Path("Music/upbeat_mission_intro.mp3"), False),
+        (Path("loops/intro.mp3"),               False),    # only the file name counts, not its folder
+    ])
+    def test_a_loop_track_is_told_by_its_file_name(self, track, looping) -> None:
+        assert Controller.is_loop_track(track) is looping
+
+    def test_once_the_loop_track_starts_it_loops_by_itself(self, real_controller: Controller,
+                                                          playlist: list, mixer: dict) -> None:
+        real_controller.music_index = 1    # the intro has ended and handed over to the loop
+        real_controller.handle_music_end()
+        assert mixer["plays"] == [-1]
+        assert real_controller.music_index == 1
+        assert mixer["queued"] == []
+
+    def test_a_track_that_does_not_loop_plays_and_queues_the_next(self, real_controller: Controller,
+                                                                  playlist: list, mixer: dict) -> None:
+        real_controller.music_index = 0
+        real_controller.handle_music_end()
+        assert mixer["plays"] == [0]
+        assert real_controller.music_index == 1
+        assert mixer["queued"] == [playlist[1]]
+
+    def test_a_loop_that_stopped_after_a_lost_end_event_loops_again(self, real_controller: Controller,
+                                                                    playlist: list, mixer: dict) -> None:
+        """The loop played once and ended while e.g. the pause menu swallowed the end event."""
+        real_controller.music_index = 1
+        mixer["busy"] = False
+        real_controller.keep_music_playing()
+        assert mixer["loads"] == [playlist[1]]
+        assert mixer["plays"] == [-1]
+        assert real_controller.music_index == 1
+
+    def test_an_intro_that_played_out_alone_moves_on_to_the_loop(self, real_controller: Controller,
+                                                                 playlist: list, mixer: dict) -> None:
+        """The boss intro's end event was lost, so nothing was queued behind it: it must not play again."""
+        real_controller.music_index = 0
+        mixer["busy"] = False
+        real_controller.keep_music_playing()
+        assert mixer["loads"] == [playlist[1]]
+        assert mixer["plays"] == [-1]
+        assert real_controller.music_index == 1
+        assert mixer["queued"] == []
+
+    def test_an_end_event_for_a_track_that_played_out_alone_moves_on_too(
+            self, real_controller: Controller, playlist: list, mixer: dict) -> None:
+        """The same, when the end event itself reaches the main loop: the music has stopped, nothing took over."""
+        real_controller.music_index = 0
+        mixer["busy"] = False
+        real_controller.handle_music_end()
+        assert mixer["loads"] == [playlist[1]]
+        assert mixer["plays"] == [-1]
+
+    def test_a_playlist_of_tracks_that_do_not_loop_wraps_round(self, real_controller: Controller,
+                                                               wired_level: StubLevel,
+                                                               mixer: dict) -> None:
+        first, second = Path("one.mp3"), Path("two.mp3")
+        real_controller.music, real_controller.music_index = [first, second], 1
+        mixer["busy"] = False
+        real_controller.keep_music_playing()
+        assert mixer["loads"] == [first]
+        assert mixer["plays"] == [0]
+        assert mixer["queued"] == [second]
+        assert real_controller.music_index == 1
+
+    def test_an_end_event_left_over_from_the_stop_is_dropped(self, real_controller: Controller,
+                                                            playlist: list, mixer: dict) -> None:
+        """Otherwise it would be handled next frame as a handover and restart the music again."""
+        pygame.event.clear()
+        pygame.event.post(pygame.event.Event(pygame.USEREVENT))
+        real_controller.music_index = 1
+        mixer["busy"] = False
+        real_controller.keep_music_playing()
+        assert not pygame.event.peek(pygame.USEREVENT)
+
+    def test_music_that_is_playing_is_left_alone(self, real_controller: Controller,
+                                                 playlist: list, mixer: dict) -> None:
+        real_controller.keep_music_playing()
+        assert mixer["plays"] == []
+
+    def test_no_playlist_means_no_music_is_started(self, real_controller: Controller,
+                                                   wired_level: StubLevel, mixer: dict) -> None:
+        """The engine clears the playlist at the end of every level, so a level without music stays silent."""
+        wired_level.music = [Path("upbeat_mission_loop.mp3")]
+        real_controller.music = None
+        mixer["busy"] = False
+        real_controller.keep_music_playing()
+        assert mixer["plays"] == [] and mixer["loads"] == []
+
+    def test_a_playlist_is_kept_going_even_if_the_level_has_none(self, real_controller: Controller,
+                                                                 wired_level: StubLevel,
+                                                                 mixer: dict) -> None:
+        """Boss music in a level with no music of its own."""
+        wired_level.music = None
+        real_controller.music = [Path("boss_loop.mp3")]
+        mixer["busy"] = False
+        real_controller.keep_music_playing()
+        assert mixer["plays"] == [-1]
+
+    def test_a_track_that_cannot_be_played_is_not_retried_every_frame(
+            self, real_controller: Controller, playlist: list, mixer: dict,
+            monkeypatch: pytest.MonkeyPatch) -> None:
+        def broken(*args, **kwargs) -> None:
+            raise pygame.error("cannot play")
+        monkeypatch.setattr(pygame.mixer.music, "play", broken)
+        monkeypatch.setattr(pygame.mixer.music, "load", broken)
+        mixer["busy"] = False
+
+        real_controller.keep_music_playing()
+        assert real_controller.music is None
+        real_controller.keep_music_playing()    # and nothing more is tried
 
 
 # --------------------------------------------------------------------------- #

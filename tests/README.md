@@ -128,6 +128,7 @@ tests/
   test_connections.py           Steamworks and Discord error handling
   test_integration_level.py     build a real Level from .agl/.agd and run frames
   test_engine_import.py         Engine imports cleanly (subprocess)
+  test_engine_loop.py           Engine.main() run on scripted levels: music, level end (subprocess)
   test_thirdparty_seams.py      real-package signature checks (subprocess, skippable)
   test_bootstrap_smoke.py       sanity checks on the harness itself
 ```

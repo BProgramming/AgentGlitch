@@ -6,8 +6,8 @@ to dodge the circular-import problems the codebase has had before.  Importing it
 the test session would replace the shared display and disturb every other test, so it
 is imported in a subprocess instead.
 
-This is the only test that exercises ``Engine`` at all: ``main()`` is a single
-blocking game loop with no seam to drive it from.
+``main()`` itself is run in ``tests/test_engine_loop.py``, in a subprocess the same way,
+with its menu, input and mixer replaced by a script (``tests/support/engine_run.py``).
 """
 
 from __future__ import annotations

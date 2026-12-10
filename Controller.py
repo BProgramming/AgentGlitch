@@ -2,6 +2,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 import random
 import time
+from pathlib import Path
 import pygame
 import pygame._sdl2.controller
 import sys
@@ -27,7 +28,6 @@ from SaveLoad import (
 from SteamworksConnection import SteamworksConnection
 
 if TYPE_CHECKING:
-    from pathlib import Path
     from Level import Level
 
 
@@ -363,6 +363,58 @@ class Controller:
                     pygame.mixer.music.queue(self.music[self.music_index])
                 else:
                     pygame.mixer.music.load(self.music[self.music_index])
+        return None
+
+    @staticmethod
+    def is_loop_track(
+            track: Path | str,
+    ) -> bool:
+        """Return whether a music track is meant to loop forever (its file name has "loop" in it)."""
+        return "LOOP" in Path(track).stem.upper()
+
+    def handle_music_end(
+            self: Controller,
+    ) -> None:
+        """Keep the level music going after a track ends (on the music end event, or when found stopped).
+
+        music_index is the track loaded or queued last. When the music is still busy, that queued track has just
+        started: a loop track is set to loop forever by itself, so the music no longer depends on catching an end
+        event every time it comes round (many screens, such as the pause menu, text, cinematics and fades, read the
+        events without handling this one); any other track plays and the next is queued behind it. The end event
+        stays set, since it still marks a track handing over to a queued one (the intro to its loop, or the boss
+        music fading in and out).
+
+        When the music has stopped, nothing was queued behind the track at music_index, because the end event that
+        would have queued its successor was lost, and it has played to its end. A loop track starts again; any other
+        track (an intro) is done, so the playlist moves on to the next one rather than playing the intro again.
+        """
+        if not self.music:
+            return None
+        try:
+            if not pygame.mixer.music.get_busy():
+                if not Controller.is_loop_track(self.music[self.music_index]):
+                    self.music_index = (self.music_index + 1) % len(self.music)
+                pygame.mixer.music.load(self.music[self.music_index])
+            looping = Controller.is_loop_track(self.music[self.music_index])
+            pygame.mixer.music.play(-1 if looping else 0)
+        except pygame.error:
+            self.music = None    # the track can't be played: stop trying every frame
+            return None
+        if not looping:
+            self.cycle_music()
+        return None
+
+    def keep_music_playing(
+            self: Controller,
+    ) -> None:
+        """Start the music again if a playlist is set but nothing is playing, which only happens when a music end
+        event was lost. Call it after the frame's events are handled, so it never acts on an end event still waiting.
+        """
+        if self.music and not pygame.mixer.music.get_busy():
+            self.handle_music_end()
+            # The end event for the stop just handled may have come in since the frame's events were read (SDL posts it
+            # as the music stops). Handled next frame, it would find the music busy and restart it as a handover.
+            pygame.event.clear(pygame.USEREVENT)
         return None
 
     def set_difficulty(

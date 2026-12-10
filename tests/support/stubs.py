@@ -113,6 +113,12 @@ class VisualEffectsManager:
 
     # noinspection PyUnusedParameter
     @staticmethod
+    def manage(dtime: float) -> None:
+        """What Engine's main loop calls once a frame."""
+        return None
+
+    # noinspection PyUnusedParameter
+    @staticmethod
     def draw(win: Any, offset: Any = (0, 0)) -> None:
         return None
 
