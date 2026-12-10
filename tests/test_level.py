@@ -217,6 +217,30 @@ class TestPurge:
         assert block not in level.blocks
         assert block not in level.static_blocks[7]
 
+    def test_a_purged_block_leaves_an_empty_cell_so_the_row_keeps_its_columns(self, level,
+                                                                              make_block) -> None:
+        """A row's index is its column, so removing a block must not shift the blocks after it."""
+        row = [make_block(col = col, row = 7) for col in range(2, 9)]
+        for block in row[1:5]:
+            level.queue_purge(block)
+        level.purge()
+
+        assert level.static_blocks[7][3:7] == [None] * 4
+        for block in (row[0], row[5], row[6]):
+            assert level.static_blocks[7][block.rect.x // level.block_size] is block
+        assert len(level.static_blocks[7]) == len(level.static_blocks[0])
+
+    def test_blocks_beyond_a_purged_one_can_still_be_stood_on(self, level, make_block) -> None:
+        """LEVEL3's hangar: once the cov blocks go, the floor past them must still be found under the player."""
+        cov   = [make_block(col = col, row = 7) for col in range(1, 5)]
+        floor = make_block(col = 8, row = 7)
+        for block in cov:
+            level.queue_purge(block)
+        level.purge()
+
+        above_floor = (8 * level.block_size, 6 * level.block_size)
+        assert floor in level.get_entities_in_range(above_floor, blocks_only = True, include_doors = False)
+
     def test_a_moving_block_leaves_the_dynamic_list_too(self, level, controller,
                                                         image_master, block_audios) -> None:
         from Block import MovingBlock

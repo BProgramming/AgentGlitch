@@ -345,8 +345,11 @@ class Level:
         if bool(self.purge_queue["blocks"]):
             self.blocks         = [ent for ent in self.blocks if ent not in self.purge_queue["blocks"]]
             self.dynamic_blocks = [ent for ent in self.dynamic_blocks if ent not in self.purge_queue["blocks"]]
+            # Empty the block's cell rather than drop it: a block's index in its row is its column, which
+            # get_entities_in_range() looks it up by. Dropping it would shift the rest of the row left, so the player
+            # would no longer collide with them and could fall through.
             for i in range(len(self.static_blocks)):
-                self.static_blocks[i] = [ent for ent in self.static_blocks[i] if ent not in self.purge_queue["blocks"]]
+                self.static_blocks[i] = [None if ent in self.purge_queue["blocks"] else ent for ent in self.static_blocks[i]]
             self.purge_queue["blocks"].clear()
         if bool(self.purge_queue["enemies"]):
             self.enemies = [ent for ent in self.enemies if ent not in self.purge_queue["enemies"]]
